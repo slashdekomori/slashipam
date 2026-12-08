@@ -1,0 +1,27 @@
+# Development overlay — auto-loaded by Compose when present.
+#
+# Runs a second, isolated instance next to prod on the same host:
+#   project:    slashipam-dev
+#   containers: postgres-dev, adminer-dev, scanner-dev
+#   volume:     slashipam-dev_pgdata
+#   ports:      127.0.0.1:5433 (Postgres), 127.0.0.1:8081 (Adminer)
+#
+# The scanner uses host networking, so it reaches the dev database through the
+# host-published 5433 port instead of the compose network.
+name: slashipam-dev
+
+services:
+  db:
+    container_name: postgres-dev
+    ports: !override
+      - "127.0.0.1:5433:5432"
+
+  adminer:
+    container_name: adminer-dev
+    ports: !override
+      - "127.0.0.1:8081:8080"
+
+  scanner:
+    container_name: scanner-dev
+    environment:
+      PGPORT: "5433"

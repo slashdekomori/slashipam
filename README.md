@@ -87,6 +87,34 @@ docker compose exec scanner python main.py list --online
 
 Adminer: <http://192.168.0.121:8080>.
 
+### Development instance on the same host
+
+A second instance lives in `~/slashipam-dev` (branch `dev`) and is isolated by
+`docker-compose.override.yaml`, which Compose loads automatically:
+
+- project `slashipam-dev`, containers `postgres-dev`, `adminer-dev`,
+  `scanner-dev`, and volume `slashipam-dev_pgdata`;
+- Postgres on `127.0.0.1:5433`, Adminer on `127.0.0.1:8081`;
+- the scanner loops every 5 minutes against the dev database only.
+
+Both scanners share the same L2 segment, so the dev instance adds extra ARP
+traffic — that is expected.
+
+Reach dev Adminer through an SSH tunnel:
+
+```bash
+ssh -L 8081:127.0.0.1:8081 dekomori@192.168.0.121
+# then open http://localhost:8081
+```
+
+Seed the dev database from prod (read-only dump, separate volume):
+
+```bash
+cd ~/slashipam && docker compose exec -T db pg_dump -U dekomori -d ipam -Fc > /tmp/ipam-dev.dump
+cd ~/slashipam-dev && docker compose exec -T db pg_restore -U dekomori -d ipam \
+  --clean --if-exists --no-owner --no-privileges < /tmp/ipam-dev.dump
+```
+
 ## Usage
 
 Configure subnets in `config.toml`:
@@ -193,6 +221,7 @@ schema.sql                       v0 schema (devices, runs, devices_online view)
 requirements.txt                 Python dependency
 Dockerfile                       scanner image (Python + psycopg + arp-scan)
 docker-compose.yaml              Postgres + Adminer + scanner
+docker-compose.override.yaml     dev instance: separate project, containers, ports
 env-example                      Postgres settings template (KEY=VALUE)
 FUTURE.md                        long-term design
 parsers/mikrotik/                old MikroTik collector (unused by v0)
