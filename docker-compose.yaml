@@ -26,5 +26,21 @@ services:
       db:
         condition: service_healthy
 
+  scanner:
+    build: .                    # python + psycopg + arp-scan installed in image
+    network_mode: host          # required to ARP-scan the LAN
+    cap_add: [NET_RAW]          # required by arp-scan
+    env_file: .env
+    environment:
+      PGHOST: 127.0.0.1         # reaches db via the host-published 5432 port
+      PGPORT: "5432"
+    volumes:
+      - ./config.toml:/app/config.toml:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["sh", "-c", "while true; do python main.py scan || true; sleep 300; done"]
+
 volumes:
   pgdata:
