@@ -14,28 +14,28 @@ missing-device alerts) is kept on the `dev` branch.
 - `list` — shows known devices: MAC, IP, vendor, manual label/owner/location,
   last seen, and whether they are online.
 - Postgres stores the data; Adminer is available for browsing and editing.
-- A systemd user timer runs `scan` automatically every 5 minutes.
+- The `scanner` container runs `scan` automatically every 5 minutes.
 
 ## Requirements
 
-- Linux with `arp-scan` (tested with 1.10). The binary needs `cap_net_raw`;
-  the Arch/CachyOS package already sets it, so no `sudo` is required.
-- Docker + Docker Compose (Postgres 16 and Adminer).
-- Python 3.10+ and `psycopg`.
+- Linux host with Docker + Docker Compose.
+- ARP scanning runs in a container with host networking and `NET_RAW`, so
+  `arp-scan` and Python are not needed on the host.
 
 ## Setup
 
 ```bash
-# 1. Database + Adminer (schema is applied automatically on a fresh volume)
-docker compose up -d
+# Create .env with the Postgres settings (KEY=VALUE):
+#   POSTGRES_USER=...
+#   POSTGRES_PASSWORD=...
+#   POSTGRES_DB=...
 
-# 2. Python dependencies
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt
+# Build and start the database, Adminer and the scanner
+docker compose up -d --build
 ```
 
-If the `pgdata` volume already existed before `schema.sql` was added, apply the
-schema manually:
+The schema is applied automatically on a fresh `pgdata` volume. If the volume
+already existed before `schema.sql` was added, apply it manually:
 
 ```bash
 docker compose exec -T db psql -U dekomori -d ipam < schema.sql
@@ -59,17 +59,17 @@ subnets = [
 Run:
 
 ```bash
-# Scan every subnet listed in config.toml
-.venv/bin/python main.py scan
+# Scan every subnet listed in config.toml (the container does this every 5 min)
+docker compose exec scanner python main.py scan
 
 # One-off scan of a single subnet (ignores config)
-.venv/bin/python main.py scan --cidr 192.168.10.0/24
+docker compose run --rm scanner python main.py scan --cidr 192.168.10.0/24
 
 # Show all known devices, most recently seen first
-.venv/bin/python main.py list
+docker compose exec scanner python main.py list
 
 # Show only devices seen in the last 15 minutes
-.venv/bin/python main.py list --online
+docker compose exec scanner python main.py list --online
 ```
 
 Example scan output:
@@ -82,31 +82,26 @@ If the subnets you scan are on different L2 segments, make sure `arp-scan` can
 reach them (run on a host/interface that is actually on that segment). ARP does
 not cross routers.
 
-## Automatic scanning (systemd timer)
+## Automatic scanning (container)
 
-Unit files are in `systemd/`. They run `main.py scan` every 5 minutes (and 2
-minutes after boot), and `Persistent=true` catches up after downtime.
+The `scanner` service in `docker-compose.yaml` loops:
 
-```bash
-mkdir -p ~/.config/systemd/user
-cp systemd/slashipam-scan.service systemd/slashipam-scan.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now slashipam-scan.timer
-
-# Keep running when logged out
-loginctl enable-linger $USER
+```sh
+while true; do python main.py scan || true; sleep 300; done
 ```
+
+It uses `network_mode: host` and `cap_add: [NET_RAW]` so `arp-scan` can see the
+LAN. `restart: unless-stopped` keeps it running across reboots.
 
 Check status and logs:
 
 ```bash
-systemctl --user list-timers --all
-journalctl --user -u slashipam-scan.service -f
+docker compose ps
+docker compose logs -f scanner
 ```
 
-The service uses absolute paths to this repo and `.venv`; if you move the
-project, update the paths in `~/.config/systemd/user/slashipam-scan.service`
-and run `systemctl --user daemon-reload`.
+To change the interval, edit `sleep 300` in `docker-compose.yaml` and run
+`docker compose up -d scanner`.
 
 ## How identity works
 
@@ -143,7 +138,7 @@ it is derived from `last_seen` (15-minute window, `netmap.devices_online`).
 - No events, new-device inbox, or missing-device alerts.
 - No IP history (an IP change overwrites the old IP).
 - No hostname/OS/user data (the future layer 2).
-- No notifications — a failed scan is logged in `runs` and the journal, but nobody is paged.
+- No notifications — a failed scan is logged in `runs` and the container logs, but nobody is paged.
 - No NocoDB — Adminer is enough for now.
 
 ## Files
@@ -153,7 +148,7 @@ main.py                          CLI: scan + list
 config.toml                      subnets to scan
 schema.sql                       v0 schema (devices, runs, devices_online view)
 requirements.txt                 Python dependency
-docker-compose.yaml              Postgres + Adminer
-systemd/slashipam-scan.*         5-minute timer + one-shot service
+Dockerfile                       scanner image (Python + psycopg + arp-scan)
+docker-compose.yaml              Postgres + Adminer + scanner
 parsers/mikrotik/                old MikroTik collector (unused by v0)
 ```
