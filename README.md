@@ -4,7 +4,7 @@ Minimal ARP-based network inventory. It scans a subnet with `arp-scan`, stores o
 row per MAC address, and tells you when each device was last seen.
 
 This is **v0**: presence only. The long-term design (events, host detail, NocoDB,
-missing-device alerts) is kept on the `dev` branch.
+missing-device alerts) is in [FUTURE.md](FUTURE.md).
 
 ## What it does
 
@@ -155,5 +155,6 @@ schema.sql                       v0 schema (devices, runs, devices_online view)
 requirements.txt                 Python dependency
 docker-compose.yaml              Postgres + Adminer
 systemd/slashipam-scan.*         5-minute timer + one-shot service
+FUTURE.md                        long-term design
 parsers/mikrotik/                old MikroTik collector (unused by v0)
 ```
