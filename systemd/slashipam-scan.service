@@ -1,9 +1,0 @@
-[Unit]
-Description=slashipam ARP scan
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-WorkingDirectory=/home/dekomori/Projects/slashipam
-ExecStart=/home/dekomori/Projects/slashipam/.venv/bin/python /home/dekomori/Projects/slashipam/main.py scan
