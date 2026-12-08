@@ -1,0 +1,5 @@
+# Subnets to scan. One CIDR per entry; add more as needed.
+subnets = [
+  "192.168.0.0/24",
+  "10.148.170.0/24",
+]
