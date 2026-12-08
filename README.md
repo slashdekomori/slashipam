@@ -44,6 +44,49 @@ docker compose exec -T db psql -U dekomori -d ipam < schema.sql
 Adminer: <http://localhost:8080> — system `PostgreSQL`, server `db`, and the
 user/password/database from `.env`.
 
+## Production deployment
+
+The live instance runs on `192.168.0.121` (Debian 13) from a clone at
+`~/slashipam`, entirely in Docker — no host systemd units.
+
+```bash
+ssh dekomori@192.168.0.121
+git clone https://github.com/slashdekomori/slashipam.git ~/slashipam
+cd ~/slashipam
+cp env-example .env        # then edit the values; format is KEY=VALUE
+chmod 600 .env
+docker compose up -d --build
+```
+
+`env-example` is in `KEY=VALUE` format because Docker Compose `env_file`
+requires it.
+
+### Migrating data from another host
+
+```bash
+# source host
+docker compose exec -T db pg_dump -U <user> -d <db> -Fc > /tmp/ipam.dump
+scp /tmp/ipam.dump dekomori@192.168.0.121:/tmp/
+
+# prod host, with only the database running
+docker compose up -d db
+docker compose exec -T db pg_restore -U <user> -d <db> \
+  --clean --if-exists --no-owner --no-privileges < /tmp/ipam.dump
+```
+
+Verify the `netmap.devices` and `netmap.runs` counts, then run
+`docker compose up -d --build`.
+
+### Operations
+
+```bash
+docker compose ps
+docker compose logs -f scanner
+docker compose exec scanner python main.py list --online
+```
+
+Adminer: <http://192.168.0.121:8080>.
+
 ## Usage
 
 Configure subnets in `config.toml`:
@@ -150,5 +193,6 @@ schema.sql                       v0 schema (devices, runs, devices_online view)
 requirements.txt                 Python dependency
 Dockerfile                       scanner image (Python + psycopg + arp-scan)
 docker-compose.yaml              Postgres + Adminer + scanner
+env-example                      Postgres settings template (KEY=VALUE)
 parsers/mikrotik/                old MikroTik collector (unused by v0)
 ```
