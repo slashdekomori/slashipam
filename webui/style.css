@@ -221,3 +221,6 @@ dialog::backdrop{background:rgba(9,14,20,.55)}
   .page-actions{width:100%}
   .page-actions .btn{flex:1 1 auto}
 }
+
+/* experiment: all text lowercase */
+.pg, .pg *{text-transform:lowercase}
