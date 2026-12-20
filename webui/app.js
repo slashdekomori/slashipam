@@ -1,5 +1,15 @@
 const pg = document.getElementById('pg');
 const app = document.getElementById('app');
+const dark = document.getElementById('dark');
+
+const savedTheme = (() => { try { return localStorage.getItem('ipam-theme'); } catch { return null; } })();
+dark.checked = savedTheme !== 'light';
+document.documentElement.classList.toggle('light', !dark.checked);
+dark.addEventListener('change', () => {
+  const light = !dark.checked;
+  document.documentElement.classList.toggle('light', light);
+  try { localStorage.setItem('ipam-theme', light ? 'light' : 'dark'); } catch {}
+});
 
 const h = (t, a = {}, ...k) => {
   const e = document.createElement(t);
@@ -45,8 +55,6 @@ const ipKey = ip => ip.split('.').reduce((a, o) => a * 256 + Number(o), 0);
 const isStale = s => !s || (Date.now() - new Date(s)) > 30 * 864e5;
 const parseDeviceId = v => { const m = /#(\d+)\s*$/.exec((v || '').trim()); return m ? +m[1] : null; };
 
-const chevron = () => h('svg', { viewBox: '0 0 24 24', width: '16', height: '16', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('path', { d: 'm9 18 6-6-6-6' }));
-
 function spaceBar(claimed, unclaimed, size, extra = '') {
   const total = Math.max(1, size);
   const free = Math.max(0, size - claimed - unclaimed);
@@ -65,12 +73,25 @@ function statusFor(s) {
 }
 
 function table(headers, rows, opts = {}) {
-  const thead = h('thead', {}, h('tr', {}, headers.map(hd => h('th', { scope: 'col', style: hd.width ? `width:${hd.width}` : null }, hd.label))));
+  const thead = h('thead', {}, h('tr', {}, headers.map(hd => {
+    const x = typeof hd === 'string' ? { label: hd } : hd;
+    const attrs = { scope: 'col', style: x.width ? `width:${x.width}` : null };
+    if (x.onSort) {
+      attrs['aria-sort'] = x.sort === 'asc' ? 'ascending' : x.sort === 'desc' ? 'descending' : 'none';
+      return h('th', attrs, h('button', {
+        type: 'button', class: 'th-sort', 'data-sort': x.sort || '',
+        'aria-label': `${x.ariaLabel || 'sort by ' + x.label}${x.sort ? ', ' + x.sort : ''}`,
+        onclick: x.onSort,
+      }, x.label, h('span', { class: 'sort-mark', 'aria-hidden': 'true' }, x.sort === 'asc' ? '↑' : x.sort === 'desc' ? '↓' : '↕')));
+    }
+    return h('th', attrs, x.label);
+  })));
   const tbody = h('tbody', {}, rows.map((cells, i) => {
-    const cls = [opts.onRow ? 'click' : '', opts.activeIndex === i ? 'active' : ''].filter(Boolean).join(' ');
+    const canClick = !!(opts.onRow && (!opts.clickable || opts.clickable(i)));
+    const cls = [canClick ? 'click' : '', opts.activeIndex === i ? 'active' : ''].filter(Boolean).join(' ');
     return h('tr', {
       class: cls || null,
-      onclick: opts.onRow ? e => { if (e.target.closest('a,button')) return; opts.onRow(i, e); } : null,
+      onclick: canClick ? e => { if (e.target.closest('a,button')) return; opts.onRow(i, e); } : null,
     }, cells.map(c => c && (c.tagName === 'TD' || c.tagName === 'TH') ? c : h('td', {}, c)));
   }));
   return h('div', { class: 'sc' }, h('table', { class: 't' }, thead, tbody));
@@ -204,9 +225,15 @@ async function subnetsView() {
 let tab = 'addresses';
 let sel = undefined;
 let lastSubnetId = null;
+let stateSort = null;
 let freeDays = 30;
 
-function claimPanel(ip, hint, devices) {
+function toggleStateSort() {
+  stateSort = stateSort === 'asc' ? 'desc' : 'asc';
+  route();
+}
+
+function claimDialog(ip, hint, devices) {
   const sug = hint.suggested_device;
   const modeName = 'claim-mode-' + Math.random().toString(36).slice(2);
   const rNew = h('input', { type: 'radio', name: modeName, value: 'new', checked: !sug, onchange: sync });
@@ -248,12 +275,10 @@ function claimPanel(ip, hint, devices) {
     }
     await api('/addresses', { method: 'POST', body });
     toast('Claimed ' + ip);
-    sel = null;
     await route();
   };
 
-  return h('div', { class: 'pn' },
-    h('h2', {}, 'Claim ' + ip),
+  dialog('Claim ' + ip, [
     infoParts.length ? h('span', { class: 'note-meta' }, infoParts.join(' · ')) : null,
     h('label', { class: 'radio' }, rNew, 'New device'),
     newField,
@@ -262,9 +287,10 @@ function claimPanel(ip, hint, devices) {
     h('label', { class: 'radio' }, rUnknown, 'Unknown for now'),
     notesField,
     h('datalist', { id: 'device-list' }, devices.map(d => h('option', { value: `${d.name} #${d.id}` }))),
-    h('div', { class: 'pn-actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => claim().catch(e => toast(e.message)) }, 'Claim address'),
-      h('button', { class: 'btn2', type: 'button', onclick: () => { sel = null; route(); } }, 'Cancel')));
+  ], [
+    ['Cancel', null, 'btn2'],
+    ['Claim address', claim, 'btn'],
+  ]);
 }
 
 function editAddressPanel(a, devices) {
@@ -308,7 +334,7 @@ function editAddressPanel(a, devices) {
 }
 
 async function subnetView(id) {
-  if (lastSubnetId !== id) { lastSubnetId = id; tab = 'addresses'; sel = undefined; }
+  if (lastSubnetId !== id) { lastSubnetId = id; tab = 'addresses'; sel = undefined; stateSort = null; }
   const [s, unclaimedRows, devices] = await Promise.all([
     api('/subnets/' + id),
     api(`/subnets/${id}/unclaimed`),
@@ -330,7 +356,7 @@ async function subnetView(id) {
 
   const head = h('div', { class: 'subnet-head' },
     h('div', { class: 'subnet-title' },
-      h('div', { class: 'crumb' }, h('a', { href: '#/' }, 'Subnets'), chevron(), h('span', {}, s.name)),
+      h('div', { class: 'crumb' }, h('a', { href: '#/' }, 'Subnets'), h('span', { class: 'crumb-sep', 'aria-hidden': 'true' }, '/'), h('span', {}, s.name)),
       h('h1', {}, s.name, h('span', { class: 'cidr' }, s.cidr)),
       h('p', { class: 'subnet-meta' }, meta)),
     h('button', { class: 'btn2', onclick: () => subnetDialog(s) }, 'Edit subnet'));
@@ -350,72 +376,74 @@ async function subnetView(id) {
     ['runs', 'Scan runs'],
   ].map(([k, label]) => h('button', {
     type: 'button', class: tab === k ? 'on' : '',
-    onclick: () => { tab = k; sel = undefined; route(); },
+    onclick: () => { tab = k; sel = undefined; stateSort = null; route(); },
   }, label)));
 
   let body;
   if (tab === 'addresses') {
     const items = [
-      ...addresses.map(a => ({ kind: 'claimed', ip: a.ip, a })),
-      ...unclaimedRows.map(u => ({ kind: 'unclaimed', ip: u.ip, u })),
-    ].sort((x, y) => ipKey(x.ip) - ipKey(y.ip));
+      ...addresses.map(a => ({ kind: 'claimed', ip: a.ip, a, state: isStale(a.last_seen) ? 'not seen lately' : 'claimed' })),
+      ...unclaimedRows.map(u => ({ kind: 'unclaimed', ip: u.ip, u, state: 'unclaimed' })),
+    ].sort((x, y) => {
+      if (!stateSort) return ipKey(x.ip) - ipKey(y.ip);
+      const rank = { claimed: 0, unclaimed: 1, 'not seen lately': 2 };
+      const d = (rank[x.state] ?? 9) - (rank[y.state] ?? 9);
+      if (d) return stateSort === 'asc' ? d : -d;
+      return ipKey(x.ip) - ipKey(y.ip);
+    });
     const rows = items.map(it => {
       if (it.kind === 'claimed') {
         const a = it.a;
         const dev = a.device_id
           ? h('a', { class: 'name-link', href: '#/devices/' + a.device_id }, a.device_name)
           : h('span', { class: 'mu' }, 'Unknown');
-        const state = isStale(a.last_seen)
-          ? h('span', { class: 'status muted' }, h('i', { class: 'dot mu' }), 'Not seen lately')
-          : h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Claimed');
+        const state = it.state === 'claimed'
+          ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Claimed')
+          : h('span', { class: 'status muted' }, h('i', { class: 'dot mu' }), 'Not seen lately');
         return [h('td', { class: 'mono' }, a.ip), dev, h('td', { class: 'mono' }, (a.macs || '').split(',').filter(Boolean).join(' ')), h('td', {}, h('span', { class: 'scan-time' }, ago(a.last_seen))), h('td', {}, state)];
       }
       const u = it.u;
       return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mu' }, 'Unknown'), h('td', { class: 'mono' }, u.mac || ''), h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen))), h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot wa' }), 'Unclaimed'))];
     });
-    const headers = [{ label: 'IP', width: '20%' }, { label: 'Device', width: '26%' }, { label: 'MAC', width: '18%' }, { label: 'Last seen', width: '16%' }, { label: 'State', width: '20%' }];
+    const headers = [{ label: 'IP', width: '20%' }, { label: 'Device', width: '26%' }, { label: 'MAC', width: '18%' }, { label: 'Last seen', width: '16%' }, { label: 'State', width: '20%', onSort: toggleStateSort, sort: stateSort, ariaLabel: 'sort by state' }];
     const tableEl = items.length
-      ? table(headers, rows, { onRow: i => { const it = items[i]; sel = it.kind === 'claimed' ? { kind: 'edit', addr: it.a } : { kind: 'claim', ip: it.u.ip, hint: it.u }; route(); } })
+      ? table(headers, rows, {
+          onRow: i => { const it = items[i]; if (it.kind === 'claimed') { sel = { kind: 'edit', addr: it.a }; route(); } },
+          clickable: i => items[i].kind === 'claimed',
+        })
       : h('div', { class: 'empty' }, h('strong', {}, 'Nothing here yet'), 'The scanner will fill this in after its next run.');
-    let panel = null;
-    if (sel?.kind === 'claim') panel = claimPanel(sel.ip, sel.hint || {}, devices);
-    else if (sel?.kind === 'edit') panel = editAddressPanel(sel.addr, devices);
+    const panel = sel?.kind === 'edit' ? editAddressPanel(sel.addr, devices) : null;
     body = panel ? h('div', { class: 'row' }, tableEl, panel) : tableEl;
   } else if (tab === 'unclaimed') {
-    if (sel === undefined && unclaimedRows.length) sel = { kind: 'claim', ip: unclaimedRows[0].ip, hint: unclaimedRows[0] };
     const rows = unclaimedRows.map(u => {
       const vendor = h('div', {}, u.vendor || '—',
         u.suggested_device ? h('div', { class: 'sub-line' }, 'same MAC as ', h('a', { class: 'name-link', href: '#/devices/' + u.suggested_device.id }, u.suggested_device.name)) : null);
-      return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mono' }, u.mac || ''), vendor, h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen))),
-        h('td', {}, h('button', { class: 'btn2 btn-sm', type: 'button', onclick: () => { sel = { kind: 'claim', ip: u.ip, hint: u }; route(); } }, 'Claim'))];
+      return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mono' }, u.mac || ''), vendor, h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen)))];
     });
-    const headers = [{ label: 'IP', width: '18%' }, { label: 'MAC', width: '22%' }, { label: 'Vendor', width: '26%' }, { label: 'Last seen', width: '16%' }, { label: 'Actions', width: '18%' }];
-    const tableEl = unclaimedRows.length
-      ? table(headers, rows, { onRow: i => { sel = { kind: 'claim', ip: unclaimedRows[i].ip, hint: unclaimedRows[i] }; route(); } })
+    const headers = [{ label: 'IP', width: '20%' }, { label: 'MAC', width: '24%' }, { label: 'Vendor', width: '32%' }, { label: 'Last seen', width: '24%' }];
+    body = unclaimedRows.length
+      ? table(headers, rows, { onRow: i => claimDialog(unclaimedRows[i].ip, unclaimedRows[i], devices) })
       : h('div', { class: 'empty' }, h('strong', {}, 'No unclaimed addresses'), 'Every IP the scanner has seen is already named.');
-    const panel = sel?.kind === 'claim' ? claimPanel(sel.ip, sel.hint || {}, devices) : null;
-    body = panel ? h('div', { class: 'row' }, tableEl, panel) : tableEl;
   } else if (tab === 'free') {
     const daysInput = h('input', { class: 'inp', type: 'number', min: 1, value: freeDays, 'aria-label': 'No sighting for days' });
+    daysInput.addEventListener('change', () => {
+      const v = parseInt(daysInput.value, 10);
+      if (!v || v < 1) { toast('Enter a number of days'); daysInput.value = freeDays; return; }
+      if (v !== freeDays) { freeDays = v; route(); }
+    });
     const filters = h('div', { class: 'filters' },
       h('label', {}, 'No sighting for', daysInput, 'days'),
-      h('button', { class: 'btn', type: 'button', onclick: () => {
-        const v = parseInt(daysInput.value, 10);
-        if (!v || v < 1) return toast('Enter a number of days');
-        freeDays = v; sel = null; route();
-      } }, 'Find free IPs'),
       h('a', { class: 'btn2', href: '/api/export/addresses.csv', style: 'margin-left:auto' }, 'Export CSV'),
       h('button', { class: 'btn2', type: 'button', onclick: importCsv }, 'Import CSV'));
     const ips = freeData?.ips || [];
     const label = freeData?.label || 'probably free';
-    const rows = ips.map(ip => [h('td', { class: 'mono' }, ip), h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot free' }), label)),
-      h('td', {}, h('button', { class: 'btn2 btn-sm', type: 'button', onclick: () => { sel = { kind: 'claim', ip, hint: { freeDays: freeDays } }; route(); } }, 'Claim'))]);
-    const headers = [{ label: 'IP', width: '40%' }, { label: 'State', width: '30%' }, { label: 'Actions', width: '30%' }];
-    const tableEl = ips.length
-      ? table(headers, rows, { onRow: i => { sel = { kind: 'claim', ip: ips[i], hint: { freeDays: freeDays } }; route(); } })
+    const sortedIps = stateSort ? ips.slice().sort((a, b) => (stateSort === 'asc' ? 1 : -1) * (ipKey(a) - ipKey(b))) : ips;
+    const rows = sortedIps.map(ip => [h('td', { class: 'mono' }, ip), h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot free' }), label))]);
+    const headers = [{ label: 'IP', width: '55%' }, { label: 'State', width: '45%', onSort: toggleStateSort, sort: stateSort, ariaLabel: 'sort by state' }];
+    const tableEl = sortedIps.length
+      ? table(headers, rows, { onRow: i => claimDialog(sortedIps[i], { freeDays: freeDays }, devices) })
       : h('div', { class: 'empty' }, h('strong', {}, 'No free IPs found'), 'Try a wider no-sighting window.');
-    const panel = sel?.kind === 'claim' ? claimPanel(sel.ip, sel.hint || {}, devices) : null;
-    body = h('div', { style: 'display:flex;flex-direction:column;gap:16px' }, filters, panel ? h('div', { class: 'row' }, tableEl, panel) : tableEl);
+    body = h('div', { style: 'display:flex;flex-direction:column;gap:16px' }, filters, tableEl);
   } else {
     const rows = runs.map(r => [
       h('td', {}, h('span', { class: 'scan-time' }, ago(r.started_at))),
@@ -436,88 +464,122 @@ async function subnetView(id) {
 /* ---------- devices ---------- */
 let devicesQ = '';
 
-function devicePanel(d) {
-  const nm = h('input', { value: d.name });
-  const nt = h('textarea', { rows: 2 }, d.notes || '');
-  const add = h('input', { placeholder: 'Add IP', 'aria-label': 'Add IP' });
-  const n = d.addresses.length;
-
-  const save = async () => {
-    if (!nm.value.trim()) return toast('Name the device');
-    await api('/devices/' + d.id, { method: 'PUT', body: { name: nm.value.trim(), notes: nt.value } });
-    toast('Saved');
-    await route();
-  };
-  const removeAddr = async ip => {
-    if (!confirm(`Release ${ip}?`)) return;
-    await api('/addresses/' + encodeURIComponent(ip), { method: 'DELETE' });
-    toast('Released ' + ip);
-    await route();
-  };
-  const addAddr = async () => {
-    const ip = add.value.trim();
-    if (!ip) return;
-    await api('/addresses', { method: 'POST', body: { ip, device_id: d.id } });
-    toast('Added ' + ip);
-    await route();
-  };
-  const del = async () => {
-    if (!confirm('Delete this device?')) return;
-    await api('/devices/' + d.id, { method: 'DELETE' });
-    toast('Deleted ' + d.name);
-    go('#/devices');
-  };
-
-  const chips = h('div', { class: 'chips' }, n
-    ? d.addresses.map(a => h('span', { class: 'tag' }, a.ip,
-        h('button', { class: 'x', type: 'button', 'aria-label': 'Remove ' + a.ip, onclick: () => removeAddr(a.ip).catch(e => toast(e.message)) }, '×')))
-    : h('span', { class: 'mu', style: 'font-weight:400' }, 'No addresses'));
-
-  const hint = n
-    ? `Release ${n === 1 ? 'this address' : `all ${n} addresses`} first to delete this device.`
-    : 'No addresses. Safe to delete.';
-
-  return h('div', { class: 'pn' },
-    h('h2', {}, 'Edit ' + d.name),
-    h('label', {}, 'Device name', nm),
-    h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
-      h('b', { style: 'font-weight:500;font-size:13px;color:var(--tx2)' }, 'Addresses'),
-      chips,
-      h('div', { class: 'row-inline' }, add, h('button', { class: 'btn2', type: 'button', onclick: () => addAddr().catch(e => toast(e.message)) }, 'Add'))),
-    h('label', {}, 'Notes', nt),
-    h('div', { class: 'pn-actions' },
-      h('button', { class: 'btn', type: 'button', onclick: () => save().catch(e => toast(e.message)) }, 'Save'),
-      h('button', { class: 'btn2', type: 'button', onclick: () => route() }, 'Cancel')),
-    h('div', { style: 'border-top:1px solid var(--bd);padding-top:16px;display:flex;flex-direction:column;gap:8px' },
-      h('button', { class: 'btn2', type: 'button', disabled: n > 0, onclick: () => del().catch(e => toast(e.message)) }, 'Delete device'),
-      h('span', { class: 'note-meta' }, hint)));
+function openModal(panel) {
+  const dlg = h('dialog', { class: 'modal' }, panel);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  pg.append(dlg);
+  dlg.showModal();
+  return dlg;
 }
 
-function newDevicePanel() {
+function openEditDeviceModal(device) {
+  const panel = h('div', { class: 'pn' });
+  const dlg = openModal(panel);
+  const close = () => dlg.close();
+
+  const fill = d => {
+    const nm = h('input', { value: d.name });
+    const nt = h('textarea', { rows: 2 }, d.notes || '');
+    const add = h('input', { placeholder: 'Add IP', 'aria-label': 'Add IP' });
+    const n = d.addresses.length;
+
+    const save = async () => {
+      if (!nm.value.trim()) return toast('Name the device');
+      await api('/devices/' + d.id, { method: 'PUT', body: { name: nm.value.trim(), notes: nt.value } });
+      toast('Saved');
+      close();
+      await route();
+    };
+    const removeAddr = async ip => {
+      if (!confirm(`Release ${ip}?`)) return;
+      await api('/addresses/' + encodeURIComponent(ip), { method: 'DELETE' });
+      toast('Released ' + ip);
+      await refresh();
+    };
+    const addAddr = async () => {
+      const ip = add.value.trim();
+      if (!ip) return;
+      await api('/addresses', { method: 'POST', body: { ip, device_id: d.id } });
+      toast('Added ' + ip);
+      await refresh();
+    };
+    const del = async () => {
+      if (!confirm('Delete this device?')) return;
+      await api('/devices/' + d.id, { method: 'DELETE' });
+      toast('Deleted ' + d.name);
+      close();
+      await route();
+    };
+
+    const chips = h('div', { class: 'chips' }, n
+      ? d.addresses.map(a => h('span', { class: 'tag' }, a.ip,
+          h('button', { class: 'x', type: 'button', 'aria-label': 'Remove ' + a.ip, onclick: () => removeAddr(a.ip).catch(e => toast(e.message)) }, '×')))
+      : h('span', { class: 'mu', style: 'font-weight:400' }, 'No addresses'));
+    const hint = n
+      ? `Release ${n === 1 ? 'this address' : `all ${n} addresses`} first to delete this device.`
+      : 'No addresses. Safe to delete.';
+
+    panel.replaceChildren(
+      h('h2', {}, 'Edit ' + d.name),
+      h('label', {}, 'Device name', nm),
+      h('div', { style: 'display:flex;flex-direction:column;gap:8px' },
+        h('b', { style: 'font-weight:500;font-size:13px;color:var(--tx2)' }, 'Addresses'),
+        chips,
+        h('div', { class: 'row-inline' }, add, h('button', { class: 'btn2', type: 'button', onclick: () => addAddr().catch(e => toast(e.message)) }, 'Add'))),
+      h('label', {}, 'Notes', nt),
+      h('div', { class: 'pn-actions' },
+        h('button', { class: 'btn', type: 'button', onclick: () => save().catch(e => toast(e.message)) }, 'Save'),
+        h('button', { class: 'btn2', type: 'button', onclick: close }, 'Cancel')),
+      h('div', { style: 'border-top:1px solid var(--bd);padding-top:16px;display:flex;flex-direction:column;gap:8px' },
+        h('button', { class: 'btn2', type: 'button', disabled: n > 0, onclick: () => del().catch(e => toast(e.message)) }, 'Delete device'),
+        h('span', { class: 'note-meta' }, hint)));
+  };
+
+  const refresh = async () => {
+    try {
+      const updated = await api('/devices/' + device.id);
+      await route();
+      fill(updated);
+    } catch (e) {
+      toast(e.message);
+      close();
+    }
+  };
+
+  fill(device);
+}
+
+function openNewDeviceModal() {
   const nm = h('input', { placeholder: 'Device name' });
   const nt = h('textarea', { rows: 2, placeholder: 'What it is, where it sits' });
+  const dlg = h('dialog', { class: 'modal' });
+  const close = () => dlg.close();
   const create = async () => {
     if (!nm.value.trim()) return toast('Name the device');
     const d = await api('/devices', { method: 'POST', body: { name: nm.value.trim(), notes: nt.value } });
     toast('Created ' + d.name);
-    location.hash = '#/devices/' + d.id;
+    close();
+    await route();
   };
-  return h('div', { class: 'pn' },
+  dlg.append(h('div', { class: 'pn' },
     h('h2', {}, 'New device'),
     h('label', {}, 'Device name', nm),
     h('label', {}, 'Notes', nt),
     h('div', { class: 'pn-actions' },
       h('button', { class: 'btn', type: 'button', onclick: () => create().catch(e => toast(e.message)) }, 'Create device'),
-      h('button', { class: 'btn2', type: 'button', onclick: () => go('#/devices') }, 'Cancel')));
+      h('button', { class: 'btn2', type: 'button', onclick: close }, 'Cancel'))));
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+  pg.append(dlg);
+  dlg.showModal();
 }
 
 async function devicesView(id) {
   const ds = await api('/devices' + (devicesQ ? '?q=' + encodeURIComponent(devicesQ) : ''));
-  let current = null;
-  let isNew = id === 'new';
-  if (!isNew && id) current = await api('/devices/' + id);
-  else if (!isNew && ds.length) current = ds[0];
-  const selectedId = !isNew && current ? current.id : null;
+  let target = null;
+  if (id === 'new') target = 'new';
+  else if (id) target = await api('/devices/' + id);
   const withAddr = ds.filter(d => d.addresses.length).length;
 
   const buildTable = list => table(
@@ -529,9 +591,9 @@ async function devicesView(id) {
         : h('span', { class: 'mu' }, 'No addresses')),
       h('td', {}, h('span', { class: 'scan-time' }, ago(d.last_seen))),
       h('td', { class: 'notes-cell' }, d.notes || ''),
-      h('td', {}, h('button', { class: 'btn2 btn-sm', type: 'button', onclick: () => { location.hash = '#/devices/' + d.id; } }, 'Edit')),
+      h('td', {}, h('button', { class: 'btn2 btn-sm', type: 'button', onclick: () => openEditDeviceModal(d) }, 'Edit')),
     ]),
-    { onRow: i => { location.hash = '#/devices/' + list[i].id; }, activeIndex: list.findIndex(d => d.id === selectedId) });
+    { onRow: i => openEditDeviceModal(list[i]) });
 
   const listBox = h('div', { class: 'list-col' });
   const renderList = list => listBox.replaceChildren(list.length ? buildTable(list) : h('div', { class: 'empty' }, h('strong', {}, devicesQ ? 'No devices match' : 'No devices yet'), devicesQ ? 'Try a different name, IP, or MAC.' : 'Add a device or claim an IP from a subnet.'));
@@ -558,9 +620,16 @@ async function devicesView(id) {
         search),
       h('button', { class: 'btn', onclick: () => go('#/devices/new') }, 'Add device')));
 
-  const panel = isNew ? newDevicePanel() : current ? devicePanel(current) : null;
-  render(head, h('div', { class: 'row' }, listBox, panel));
+  render(head, listBox);
   renderList(ds);
+
+  if (target === 'new') {
+    history.replaceState(null, '', '#/devices');
+    openNewDeviceModal();
+  } else if (target) {
+    history.replaceState(null, '', '#/devices');
+    openEditDeviceModal(target);
+  }
 }
 
 /* ---------- router ---------- */

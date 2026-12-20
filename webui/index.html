@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#161616">
 <title>/ipam</title>
+<script>try{if(localStorage.getItem('ipam-theme')==='light')document.documentElement.classList.add('light')}catch(e){}</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -23,6 +24,11 @@
         </a>
       </nav>
       <div class="side-foot">
+        <label class="theme-toggle">
+          <input type="checkbox" class="th" id="dark" aria-label="dark mode" checked>
+          <span class="tr"></span>
+          <span class="theme-label">dark mode</span>
+        </label>
         <span class="ver">v0.1</span>
       </div>
     </aside>
