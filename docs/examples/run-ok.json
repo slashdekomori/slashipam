@@ -1,0 +1,2 @@
+{"id":"5f0c1c52-3b7e-4d0e-9d57-1f6b0a2f9a10","subnet_id":1,"started_at":"2026-01-01T10:00:00Z","duration_ms":2300,"ok":true,"error":"",
+ "hosts":[{"ip":"192.168.1.1","mac":"aa:bb:cc:00:00:01","vendor":"Ubiquiti Networks Inc."},{"ip":"192.168.1.10","mac":"b8:27:eb:12:34:56","vendor":"Raspberry Pi Foundation"}]}

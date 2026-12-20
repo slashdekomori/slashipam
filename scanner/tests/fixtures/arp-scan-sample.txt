@@ -1,0 +1,15 @@
+10.0.0.1	56:e4:3f:8d:2e:2e	(Unknown: locally administered)
+10.0.0.2	a8:63:7d:b9:04:a6	D-Link International
+10.0.0.100	04:7c:16:82:53:fe	Micro-Star INTL CO., LTD.
+10.0.0.118	bc:24:11:c6:6d:ce	(Unknown)
+10.0.0.134	5a:c1:21:5f:d0:ad	(Unknown: locally administered)
+10.0.0.128	ac:ba:c0:97:3f:60	(Unknown)
+10.0.0.170	bc:24:11:1b:36:0c	(Unknown)
+10.0.0.184	bc:24:11:e9:c6:ba	(Unknown)
+10.0.0.189	bc:24:11:6e:bb:91	(Unknown)
+10.0.0.196	bc:24:11:b5:e3:25	(Unknown)
+10.0.0.211	bc:24:11:c5:f2:3b	(Unknown)
+10.0.0.235	cc:2d:e0:58:c0:34	Routerboard.com
+10.0.1.1	56:e4:3f:8d:2e:2e	(Unknown: locally administered)
+10.0.1.200	bc:24:11:df:b5:01	(Unknown)
+10.0.0.190	a4:4b:d5:a7:c9:44	Xiaomi Communications Co Ltd

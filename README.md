@@ -1,198 +1,49 @@
-# slashipam
+# Minimal IPAM v0.1
 
-Minimal ARP-based network inventory. It scans a subnet with `arp-scan`, stores one
-row per MAC address, and tells you when each device was last seen.
+A human-info IPAM: people name devices, a device can hold many IPs, and scans only make life easier
+(they never create, edit or delete devices or addresses).
 
-This is **v0**: presence only. The long-term design (events, host detail, NocoDB,
-missing-device alerts) is kept on the `dev` branch.
+```
+base/      FastAPI + SQLite. API, ingest safety rules, migrations, tests. Also serves the web UI.
+scanner/   arp-scan (l2) / nmap ping sweep (routed) -> POST /api/scanner/runs
+webui/     Plain HTML/JS/CSS, no build step
+docs/      openapi.json + example run and claim payloads (M0)
+```
 
-## What it does
+## Run (M4)
 
-- `scan` — reads CIDR subnets from `config.toml` and runs `arp-scan` for each,
-  upserting every responder by MAC and logging the run (success/failure, host count,
-  duration). Also works as a one-off with `--cidr`.
-- `list` — shows known devices: MAC, IP, vendor, manual label/owner/location,
-  last seen, and whether they are online.
-- Postgres stores the data; Adminer is available for browsing and editing.
-- The `scanner` container runs `scan` automatically every 5 minutes.
-
-## Requirements
-
-- Linux host with Docker + Docker Compose.
-- ARP scanning runs in a container with host networking and `NET_RAW`, so
-  `arp-scan` and Python are not needed on the host.
-
-## Setup
-
-```bash
-# Create .env with the Postgres settings (KEY=VALUE):
-#   POSTGRES_USER=...
-#   POSTGRES_PASSWORD=...
-#   POSTGRES_DB=...
-
-# Build and start the database, Adminer and the scanner
+```
+cp .env.example .env     # set SCANNER_TOKEN
 docker compose up -d --build
 ```
+Open http://localhost:8080, add a subnet (with its interface for l2), wait for the first scan (default every 5 min),
+then use **Unclaimed -> Claim**. The scanner uses host networking and NET_RAW so arp-scan can see the real LAN (Linux hosts).
+Docker Desktop on Mac/Windows can't do this; run the scanner on a Linux box and point `BASE_URL` at Base.
 
-The schema is applied automatically on a fresh `pgdata` volume. If the volume
-already existed before `schema.sql` was added, apply it manually:
-
-```bash
-docker compose exec -T db psql -U dekomori -d ipam < schema.sql
-```
-
-Adminer: <http://localhost:8080> — system `PostgreSQL`, server `db`, and the
-user/password/database from `.env`.
-
-## Production deployment
-
-The live instance runs on `192.168.0.121` (Debian 13) from a clone at
-`~/slashipam`, entirely in Docker — no host systemd units.
-
-```bash
-ssh dekomori@192.168.0.121
-git clone https://github.com/slashdekomori/slashipam.git ~/slashipam
-cd ~/slashipam
-cp env-example .env        # then edit the values; format is KEY=VALUE
-chmod 600 .env
-docker compose up -d --build
-```
-
-`env-example` is in `KEY=VALUE` format because Docker Compose `env_file`
-requires it.
-
-### Migrating data from another host
-
-```bash
-# source host
-docker compose exec -T db pg_dump -U <user> -d <db> -Fc > /tmp/ipam.dump
-scp /tmp/ipam.dump dekomori@192.168.0.121:/tmp/
-
-# prod host, with only the database running
-docker compose up -d db
-docker compose exec -T db pg_restore -U <user> -d <db> \
-  --clean --if-exists --no-owner --no-privileges < /tmp/ipam.dump
-```
-
-Verify the `netmap.devices` and `netmap.runs` counts, then run
-`docker compose up -d --build`.
-
-### Operations
-
-```bash
-docker compose ps
-docker compose logs -f scanner
-docker compose exec scanner python main.py list --online
-```
-
-Adminer: <http://192.168.0.121:8080>.
-
-## Usage
-
-Configure subnets in `config.toml`:
-
-```toml
-# Subnets to scan. One CIDR per entry.
-subnets = [
-  "192.168.0.0/24",
-  # "192.168.10.0/24",
-]
-```
-
-Run:
-
-```bash
-# Scan every subnet listed in config.toml (the container does this every 5 min)
-docker compose exec scanner python main.py scan
-
-# One-off scan of a single subnet (ignores config)
-docker compose run --rm scanner python main.py scan --cidr 192.168.10.0/24
-
-# Show all known devices, most recently seen first
-docker compose exec scanner python main.py list
-
-# Show only devices seen in the last 15 minutes
-docker compose exec scanner python main.py list --online
-```
-
-Example scan output:
+## Develop / test
 
 ```
-scan 192.168.0.0/24: 108 hosts, 108 new, 0 updated in 1.9s
+pip install -r base/requirements.txt pytest httpx
+(cd base && pytest) && (cd scanner && pytest)
+python tools/export_openapi.py       # regenerates docs/openapi.json
+IPAM_DB=./dev.db uvicorn app.main:app --reload --app-dir base
 ```
+Interactive API docs live at `/docs`.
 
-If the subnets you scan are on different L2 segments, make sure `arp-scan` can
-reach them (run on a host/interface that is actually on that segment). ARP does
-not cross routers.
+## Rules implemented
 
-## Automatic scanning (container)
+- Delete device: **blocked (409)** while it has addresses. Same for deleting a subnet with claimed addresses.
+- Claim: unique IP, a concurrent claim returns **409**. A new device is created in the same transaction, so a failed claim leaves no stray device.
+- Ingest: failed runs and **suspiciously empty** runs (0 hosts when a run in the last 7 days saw some) are recorded but write no sightings;
+  MAC and vendor dropped on routed subnets; out-of-subnet, excluded, network and broadcast IPs ignored; replayed run ids do nothing.
+- Free IPs: no address record, not excluded, no sighting for N days (default 30), labelled "probably free".
+- Last seen: per address, and per device the most recent of its addresses.
+- Subnets may not overlap. IPv4 only.
 
-The `scanner` service in `docker-compose.yaml` loops:
+## Notes
 
-```sh
-while true; do python main.py scan || true; sleep 300; done
-```
-
-It uses `network_mode: host` and `cap_add: [NET_RAW]` so `arp-scan` can see the
-LAN. `restart: unless-stopped` keeps it running across reboots.
-
-Check status and logs:
-
-```bash
-docker compose ps
-docker compose logs -f scanner
-```
-
-To change the interval, edit `sleep 300` in `docker-compose.yaml` and run
-`docker compose up -d scanner`.
-
-## How identity works
-
-The primary key is the **MAC address**:
-
-| Change | Result |
-|---|---|
-| Same MAC, new IP | Same row, `ip` and `last_seen` updated. No new entry. The old IP is not remembered in v0. |
-| Same IP, new MAC (hardware swap) | New row/device. The old MAC keeps its old `last_seen`. |
-| Several MACs on one IP (proxy ARP, virtual IPs) | Several rows share that IP. arp-scan's `(DUP: n)` lines are kept and the suffix is stripped from the vendor. |
-
-Manual fields (`label`, `owner`, `location`) and `first_seen` are never
-overwritten by a scan.
-
-## Editing manual fields
-
-Use Adminer or `psql`:
-
-```sql
-UPDATE netmap.devices
-SET label = 'Reception printer', owner = 'IT', location = 'Floor 1'
-WHERE mac = 'aa:bb:cc:dd:ee:ff';
-```
-
-## Failure behavior
-
-Every attempt is logged in `netmap.runs`. A non-zero exit code or an empty
-result marks the run `ok = false` and leaves all device rows untouched, so a
-broken scan can never make devices look gone. Offline is not stored either:
-it is derived from `last_seen` (15-minute window, `netmap.devices_online`).
-
-## What is not in v0
-
-- No events, new-device inbox, or missing-device alerts.
-- No IP history (an IP change overwrites the old IP).
-- No hostname/OS/user data (the future layer 2).
-- No notifications — a failed scan is logged in `runs` and the container logs, but nobody is paged.
-- No NocoDB — Adminer is enough for now.
-
-## Files
-
-```
-main.py                          CLI: scan + list
-config.toml                      subnets to scan
-schema.sql                       v0 schema (devices, runs, devices_online view)
-requirements.txt                 Python dependency
-Dockerfile                       scanner image (Python + psycopg + arp-scan)
-docker-compose.yaml              Postgres + Adminer + scanner
-env-example                      Postgres settings template (KEY=VALUE)
-parsers/mikrotik/                old MikroTik collector (unused by v0)
-```
+- **M2 fixture**: `scanner/tests/fixtures/arp-scan-sample.txt` is hand-written. Replace it with your own capture
+  (`sudo arp-scan --interface=eth0 --plain --localnet > scanner/tests/fixtures/arp-scan-real.txt`) and add a test for it.
+  The parser test picks up the first `arp-scan*.txt` alphabetically, so rename or adjust if you keep both.
+- No auth on the UI/API (0.1 has no users). Keep it on a trusted network. `SCANNER_TOKEN` protects the two scanner endpoints.
+- Not in 0.1: states, events, users, audit log, `device_macs`.

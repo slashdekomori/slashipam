@@ -1,0 +1,5 @@
+# Nmap 7.94 scan initiated
+Host: 10.1.0.1 ()	Status: Up
+Host: 10.1.0.9 ()	Status: Up
+Host: 10.1.0.10 ()	Status: Down
+# Nmap done

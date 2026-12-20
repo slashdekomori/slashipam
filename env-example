@@ -1,3 +1,0 @@
-POSTGRES_USER=your-user-name
-POSTGRES_PASSWORD=change-me
-POSTGRES_DB=your-db-name

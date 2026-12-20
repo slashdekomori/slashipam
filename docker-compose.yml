@@ -1,0 +1,20 @@
+services:
+  base:
+    build: { context: ., dockerfile: base/Dockerfile }
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    environment:
+      SCANNER_TOKEN: ${SCANNER_TOKEN:-}
+    volumes: [ipam-data:/data]
+  scanner:
+    build: { context: ., dockerfile: scanner/Dockerfile }
+    restart: unless-stopped
+    depends_on: [base]
+    network_mode: host        # needed so arp-scan sees the real LAN
+    cap_add: [NET_RAW, NET_ADMIN]
+    environment:
+      BASE_URL: http://127.0.0.1:8080
+      SCANNER_TOKEN: ${SCANNER_TOKEN:-}
+      SCAN_INTERVAL_SECONDS: ${SCAN_INTERVAL_SECONDS:-300}
+volumes:
+  ipam-data:
