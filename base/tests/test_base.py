@@ -83,7 +83,8 @@ def test_free_suggestion(api):
     api.post("/api/addresses", json={"ip": "192.168.1.2"})
     run(api, sid, [{"ip": "192.168.1.3", "mac": "aa:aa:aa:aa:aa:03"}])
     f = api.get(f"/api/subnets/{sid}/free").json()
-    assert f["ips"] == ["192.168.1.4", "192.168.1.5", "192.168.1.6"] and f["label"] == "probably free"
+    assert [x["ip"] for x in f["ips"]] == ["192.168.1.4", "192.168.1.5", "192.168.1.6"] and f["label"] == "probably free"
+    assert all(x["last_seen"] is None for x in f["ips"])
 
 
 def test_csv_roundtrip(api):

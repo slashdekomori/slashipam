@@ -152,17 +152,6 @@ function subnetDialog(s) {
   dialog(s ? 'Edit subnet' : 'Add subnet', body, buttons);
 }
 
-function importCsv() {
-  const ta = h('textarea', { rows: 8, placeholder: 'ip,device,device_notes,notes\n192.168.1.7,Camera,garage,main' });
-  dialog('Import CSV', h('div', {}, h('p', { class: 'hint' }, 'Existing IPs are skipped. Devices are matched by name, or created.'), ta),
-    [['Cancel', null, 'btn2'], ['Import', async () => {
-      const r = await fetch('/api/import/addresses.csv', { method: 'POST', body: ta.value }).then(x => x.json());
-      const err = r.errors && r.errors.length ? `, errors ${r.errors.length}${r.errors[0] ? ': line ' + r.errors[0].line + ' ' + r.errors[0].error : ''}` : '';
-      toast(`Created ${r.created}, skipped ${r.skipped}${err}`);
-      await route();
-    }, 'btn']]);
-}
-
 /* ---------- subnets ---------- */
 async function subnetsView() {
   const subs = await api('/subnets');
@@ -226,6 +215,7 @@ let tab = 'addresses';
 let sel = undefined;
 let lastSubnetId = null;
 let stateSort = null;
+let subnetQ = '';
 let freeDays = 30;
 
 function toggleStateSort() {
@@ -334,7 +324,7 @@ function editAddressPanel(a, devices) {
 }
 
 async function subnetView(id) {
-  if (lastSubnetId !== id) { lastSubnetId = id; tab = 'addresses'; sel = undefined; stateSort = null; }
+  if (lastSubnetId !== id) { lastSubnetId = id; tab = 'addresses'; sel = undefined; stateSort = null; subnetQ = ''; }
   const [s, unclaimedRows, devices] = await Promise.all([
     api('/subnets/' + id),
     api(`/subnets/${id}/unclaimed`),
@@ -369,94 +359,111 @@ async function subnetView(id) {
       h('span', {}, h('i', { class: 'dot unclaimed' }), h('b', {}, fmt(unclaimedCount)), ' unclaimed'),
       h('span', {}, h('i', { class: 'dot free' }), h('b', {}, fmt(freeCount)), ' free')));
 
+  const searchInput = h('input', { class: 'inp search', type: 'search', placeholder: 'Search', 'aria-label': 'Search', value: subnetQ });
   const tabs = h('div', { class: 'tabs' }, [
-    ['addresses', 'Addresses'],
-    ['unclaimed', `Unclaimed (${unclaimedCount})`],
-    ['free', 'Free'],
-    ['runs', 'Scan runs'],
-  ].map(([k, label]) => h('button', {
-    type: 'button', class: tab === k ? 'on' : '',
-    onclick: () => { tab = k; sel = undefined; stateSort = null; route(); },
-  }, label)));
+    ...[
+      ['addresses', 'Addresses'],
+      ['unclaimed', `Unclaimed (${unclaimedCount})`],
+      ['free', 'Free'],
+      ['runs', 'Scan runs'],
+    ].map(([k, label]) => h('button', {
+      type: 'button', class: tab === k ? 'on' : '',
+      onclick: () => { tab = k; sel = undefined; stateSort = null; route(); },
+    }, label)),
+    h('div', { class: 'search-wrap tabs-search' },
+      h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('circle', { cx: '11', cy: '11', r: '7' }), h('path', { d: 'm20 20-3.5-3.5' })),
+      searchInput),
+  ]);
 
-  let body;
-  if (tab === 'addresses') {
-    const items = [
-      ...addresses.map(a => ({ kind: 'claimed', ip: a.ip, a, state: isStale(a.last_seen) ? 'not seen lately' : 'claimed' })),
-      ...unclaimedRows.map(u => ({ kind: 'unclaimed', ip: u.ip, u, state: 'unclaimed' })),
-    ].sort((x, y) => {
-      if (!stateSort) return ipKey(x.ip) - ipKey(y.ip);
-      const rank = { claimed: 0, unclaimed: 1, 'not seen lately': 2 };
-      const d = (rank[x.state] ?? 9) - (rank[y.state] ?? 9);
-      if (d) return stateSort === 'asc' ? d : -d;
-      return ipKey(x.ip) - ipKey(y.ip);
-    });
-    const rows = items.map(it => {
-      if (it.kind === 'claimed') {
-        const a = it.a;
-        const dev = a.device_id
-          ? h('a', { class: 'name-link', href: '#/devices/' + a.device_id }, a.device_name)
-          : h('span', { class: 'mu' }, 'Unknown');
-        const state = it.state === 'claimed'
-          ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Claimed')
-          : h('span', { class: 'status muted' }, h('i', { class: 'dot mu' }), 'Not seen lately');
-        return [h('td', { class: 'mono' }, a.ip), dev, h('td', { class: 'mono' }, (a.macs || '').split(',').filter(Boolean).join(' ')), h('td', {}, h('span', { class: 'scan-time' }, ago(a.last_seen))), h('td', {}, state)];
-      }
-      const u = it.u;
-      return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mu' }, 'Unknown'), h('td', { class: 'mono' }, u.mac || ''), h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen))), h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot wa' }), 'Unclaimed'))];
-    });
-    const headers = [{ label: 'IP', width: '20%' }, { label: 'Device', width: '26%' }, { label: 'MAC', width: '18%' }, { label: 'Last seen', width: '16%' }, { label: 'State', width: '20%', onSort: toggleStateSort, sort: stateSort, ariaLabel: 'sort by state' }];
-    const tableEl = items.length
-      ? table(headers, rows, {
-          onRow: i => { const it = items[i]; if (it.kind === 'claimed') { sel = { kind: 'edit', addr: it.a }; route(); } },
-          clickable: i => items[i].kind === 'claimed',
-        })
-      : h('div', { class: 'empty' }, h('strong', {}, 'Nothing here yet'), 'The scanner will fill this in after its next run.');
-    const panel = sel?.kind === 'edit' ? editAddressPanel(sel.addr, devices) : null;
-    body = panel ? h('div', { class: 'row' }, tableEl, panel) : tableEl;
-  } else if (tab === 'unclaimed') {
-    const rows = unclaimedRows.map(u => {
-      const vendor = h('div', {}, u.vendor || '—',
-        u.suggested_device ? h('div', { class: 'sub-line' }, 'same MAC as ', h('a', { class: 'name-link', href: '#/devices/' + u.suggested_device.id }, u.suggested_device.name)) : null);
-      return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mono' }, u.mac || ''), vendor, h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen)))];
-    });
-    const headers = [{ label: 'IP', width: '20%' }, { label: 'MAC', width: '24%' }, { label: 'Vendor', width: '32%' }, { label: 'Last seen', width: '24%' }];
-    body = unclaimedRows.length
-      ? table(headers, rows, { onRow: i => claimDialog(unclaimedRows[i].ip, unclaimedRows[i], devices) })
-      : h('div', { class: 'empty' }, h('strong', {}, 'No unclaimed addresses'), 'Every IP the scanner has seen is already named.');
-  } else if (tab === 'free') {
-    const daysInput = h('input', { class: 'inp', type: 'number', min: 1, value: freeDays, 'aria-label': 'No sighting for days' });
-    daysInput.addEventListener('change', () => {
-      const v = parseInt(daysInput.value, 10);
-      if (!v || v < 1) { toast('Enter a number of days'); daysInput.value = freeDays; return; }
-      if (v !== freeDays) { freeDays = v; route(); }
-    });
-    const filters = h('div', { class: 'filters' },
-      h('label', {}, 'No sighting for', daysInput, 'days'),
-      h('a', { class: 'btn2', href: '/api/export/addresses.csv', style: 'margin-left:auto' }, 'Export CSV'),
-      h('button', { class: 'btn2', type: 'button', onclick: importCsv }, 'Import CSV'));
-    const ips = freeData?.ips || [];
-    const label = freeData?.label || 'probably free';
-    const sortedIps = stateSort ? ips.slice().sort((a, b) => (stateSort === 'asc' ? 1 : -1) * (ipKey(a) - ipKey(b))) : ips;
-    const rows = sortedIps.map(ip => [h('td', { class: 'mono' }, ip), h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot free' }), label))]);
-    const headers = [{ label: 'IP', width: '55%' }, { label: 'State', width: '45%', onSort: toggleStateSort, sort: stateSort, ariaLabel: 'sort by state' }];
-    const tableEl = sortedIps.length
-      ? table(headers, rows, { onRow: i => claimDialog(sortedIps[i], { freeDays: freeDays }, devices) })
-      : h('div', { class: 'empty' }, h('strong', {}, 'No free IPs found'), 'Try a wider no-sighting window.');
-    body = h('div', { style: 'display:flex;flex-direction:column;gap:16px' }, filters, tableEl);
-  } else {
-    const rows = runs.map(r => [
-      h('td', {}, h('span', { class: 'scan-time' }, ago(r.started_at))),
-      h('td', {}, r.ok
-        ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'ok')
-        : h('span', { class: 'status', title: r.error || '' }, h('i', { class: 'dot er' }), 'rejected')),
-      h('td', { class: 'mono' }, fmt(r.host_count)),
-      h('td', { class: 'mono' }, r.duration_ms + ' ms'),
-      h('td', {}, r.error || ''),
-    ]);
-    const headers = [{ label: 'Started', width: '20%' }, { label: 'Result', width: '14%' }, { label: 'Hosts', width: '10%' }, { label: 'Duration', width: '14%' }, { label: 'Error', width: '42%' }];
-    body = runs.length ? table(headers, rows) : h('div', { class: 'empty' }, h('strong', {}, 'No scan runs yet'), 'The scanner posts here after its first pass.');
-  }
+  const buildBody = () => {
+    const q = subnetQ.trim().toLowerCase();
+    const hit = (...parts) => !q || parts.filter(Boolean).join(' ').toLowerCase().includes(q);
+    let body;
+    if (tab === 'addresses') {
+      const items = [
+        ...addresses.map(a => ({ kind: 'claimed', ip: a.ip, a, state: isStale(a.last_seen) ? 'not seen lately' : 'claimed' })),
+        ...unclaimedRows.map(u => ({ kind: 'unclaimed', ip: u.ip, u, state: 'unclaimed' })),
+      ].filter(it => hit(it.ip, it.state, it.a?.device_name, it.a?.macs, it.a?.notes, it.u?.mac, it.u?.vendor)).sort((x, y) => {
+        if (!stateSort) return ipKey(x.ip) - ipKey(y.ip);
+        const rank = { claimed: 0, unclaimed: 1, 'not seen lately': 2 };
+        const d = (rank[x.state] ?? 9) - (rank[y.state] ?? 9);
+        if (d) return stateSort === 'asc' ? d : -d;
+        return ipKey(x.ip) - ipKey(y.ip);
+      });
+      const rows = items.map(it => {
+        if (it.kind === 'claimed') {
+          const a = it.a;
+          const dev = a.device_id
+            ? h('a', { class: 'name-link', href: '#/devices/' + a.device_id }, a.device_name)
+            : h('span', { class: 'mu' }, 'Unknown');
+          const state = it.state === 'claimed'
+            ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Claimed')
+            : h('span', { class: 'status muted' }, h('i', { class: 'dot mu' }), 'Not seen lately');
+          return [h('td', { class: 'mono' }, a.ip), dev, h('td', { class: 'mono' }, (a.macs || '').split(',').filter(Boolean).join(' ')), h('td', {}, h('span', { class: 'scan-time' }, ago(a.last_seen))), h('td', {}, state)];
+        }
+        const u = it.u;
+        return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mu' }, 'Unknown'), h('td', { class: 'mono' }, u.mac || ''), h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen))), h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot wa' }), 'Unclaimed'))];
+      });
+      const headers = [{ label: 'IP', width: '20%' }, { label: 'Device', width: '26%' }, { label: 'MAC', width: '18%' }, { label: 'Last seen', width: '16%' }, { label: 'State', width: '20%', onSort: toggleStateSort, sort: stateSort, ariaLabel: 'sort by state' }];
+      const tableEl = items.length
+        ? table(headers, rows, {
+            onRow: i => { const it = items[i]; if (it.kind === 'claimed') { sel = { kind: 'edit', addr: it.a }; route(); } },
+            clickable: i => items[i].kind === 'claimed',
+          })
+        : h('div', { class: 'empty' }, h('strong', {}, q ? 'No matches' : 'Nothing here yet'), q ? 'Try a different search.' : 'The scanner will fill this in after its next run.');
+      const panel = sel?.kind === 'edit' ? editAddressPanel(sel.addr, devices) : null;
+      body = panel ? h('div', { class: 'row' }, tableEl, panel) : tableEl;
+    } else if (tab === 'unclaimed') {
+      const list = unclaimedRows.filter(u => hit(u.ip, u.mac, u.vendor, u.suggested_device?.name));
+      const rows = list.map(u => {
+        const vendor = h('div', {}, u.vendor || '—',
+          u.suggested_device ? h('div', { class: 'sub-line' }, 'same MAC as ', h('a', { class: 'name-link', href: '#/devices/' + u.suggested_device.id }, u.suggested_device.name)) : null);
+        return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mono' }, u.mac || ''), vendor, h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen)))];
+      });
+      const headers = [{ label: 'IP', width: '20%' }, { label: 'MAC', width: '24%' }, { label: 'Vendor', width: '32%' }, { label: 'Last seen', width: '24%' }];
+      body = list.length
+        ? table(headers, rows, { onRow: i => claimDialog(list[i].ip, list[i], devices) })
+        : h('div', { class: 'empty' }, h('strong', {}, q ? 'No matches' : 'No unclaimed addresses'), q ? 'Try a different search.' : 'Every IP the scanner has seen is already named.');
+    } else if (tab === 'free') {
+      const label = freeData?.label || 'probably free';
+      const ips = (freeData?.ips || []).filter(x => hit(x.ip, x.last_seen ? ago(x.last_seen) : 'never'));
+      const sortedIps = stateSort ? ips.slice().sort((a, b) => (stateSort === 'asc' ? 1 : -1) * (ipKey(a.ip) - ipKey(b.ip))) : ips;
+      const rows = sortedIps.map(x => [
+        h('td', { class: 'mono' }, x.ip),
+        h('td', {}, h('span', { class: 'scan-time' }, ago(x.last_seen))),
+        h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot free' }), label)),
+      ]);
+      const headers = [{ label: 'IP', width: '40%' }, { label: 'Last seen', width: '30%' }, { label: 'State', width: '30%', onSort: toggleStateSort, sort: stateSort, ariaLabel: 'sort by state' }];
+      body = sortedIps.length
+        ? table(headers, rows, { onRow: i => claimDialog(sortedIps[i].ip, { freeDays: freeDays }, devices) })
+        : h('div', { class: 'empty' }, h('strong', {}, q ? 'No matches' : 'No free IPs found'), q ? 'Try a different search.' : 'Try a wider no-sighting window.');
+    } else {
+      const list = runs.filter(r => hit(ago(r.started_at), r.started_at, r.ok ? 'ok' : 'rejected', r.error, r.host_count, r.duration_ms));
+      const rows = list.map(r => [
+        h('td', {}, h('span', { class: 'scan-time' }, ago(r.started_at))),
+        h('td', {}, r.ok
+          ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'ok')
+          : h('span', { class: 'status', title: r.error || '' }, h('i', { class: 'dot er' }), 'rejected')),
+        h('td', { class: 'mono' }, fmt(r.host_count)),
+        h('td', { class: 'mono' }, r.duration_ms + ' ms'),
+        h('td', {}, r.error || ''),
+      ]);
+      const headers = [{ label: 'Started', width: '20%' }, { label: 'Result', width: '14%' }, { label: 'Hosts', width: '10%' }, { label: 'Duration', width: '14%' }, { label: 'Error', width: '42%' }];
+      body = list.length ? table(headers, rows) : h('div', { class: 'empty' }, h('strong', {}, q ? 'No matches' : 'No scan runs yet'), q ? 'Try a different search.' : 'The scanner posts here after its first pass.');
+    }
+    return body;
+  };
+
+  let body = buildBody();
+  searchInput.addEventListener('input', () => {
+    subnetQ = searchInput.value;
+    clearTimeout(searchInput.t);
+    searchInput.t = setTimeout(() => {
+      const next = buildBody();
+      body.replaceWith(next);
+      body = next;
+    }, 150);
+  });
 
   render(head, scale, tabs, body);
 }

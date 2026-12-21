@@ -241,13 +241,14 @@ def free(sid: int, days: int = Query(30, ge=1), limit: int = Query(50, ge=1, le=
     net, excl = ipaddress.IPv4Network(sn["cidr"]), set(sn["exclude"])
     cutoff = now(datetime.now(timezone.utc) - timedelta(days=days))
     taken = {r[0] for r in c.execute("SELECT ip FROM addresses")}
-    recent = {r[0] for r in c.execute("SELECT ip FROM sightings WHERE last_seen>=?", (cutoff,))}
+    seen = {r[0]: r[1] for r in c.execute("SELECT ip, MAX(last_seen) FROM sightings GROUP BY ip")}
+    recent = {ip for ip, last in seen.items() if last >= cutoff}
     ips = []
     for h in net.hosts():
         ip = str(h)
         if ip in excl or ip in taken or ip in recent:
             continue
-        ips.append(ip)
+        ips.append({"ip": ip, "last_seen": seen.get(ip)})
         if len(ips) >= limit:
             break
     return {"label": "probably free", "days": days, "ips": ips}
