@@ -55,6 +55,38 @@ const ipKey = ip => ip.split('.').reduce((a, o) => a * 256 + Number(o), 0);
 const isStale = s => !s || (Date.now() - new Date(s)) > 30 * 864e5;
 const parseDeviceId = v => { const m = /#(\d+)\s*$/.exec((v || '').trim()); return m ? +m[1] : null; };
 
+const sorts = {};
+function sortHeader(tableKey, key, label, width) {
+  const st = sorts[tableKey];
+  const dir = st?.key === key ? st.dir : null;
+  return {
+    label, width, sort: dir,
+    onSort: () => {
+      if (st?.key === key) st.dir = st.dir === 'asc' ? 'desc' : 'asc';
+      else sorts[tableKey] = { key, dir: 'asc' };
+      route();
+    },
+  };
+}
+function sortRows(tableKey, rows, getters) {
+  const st = sorts[tableKey];
+  const get = st && getters[st.key];
+  if (!get) return rows;
+  const dir = st.dir === 'desc' ? -1 : 1;
+  return rows.slice().sort((a, b) => {
+    const va = get(a), vb = get(b);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    const cmp = typeof va === 'number' && typeof vb === 'number'
+      ? va - vb
+      : typeof va === 'string' || typeof vb === 'string'
+        ? String(va).localeCompare(String(vb), undefined, { numeric: true, sensitivity: 'base' })
+        : va < vb ? -1 : va > vb ? 1 : 0;
+    return cmp * dir;
+  });
+}
+
 function spaceBar(claimed, unclaimed, size, extra = '') {
   const total = Math.max(1, size);
   const free = Math.max(0, size - claimed - unclaimed);
@@ -186,7 +218,13 @@ async function subnetsView() {
       h('div', { class: 'stat' }, h('span', {}, 'Unclaimed sightings'), h('b', {}, fmt(totalUnclaimed))),
       h('div', { class: 'stat' }, h('span', {}, 'Last scan'), h('b', {}, lastScan ? ago(lastScan) : 'never'))));
 
-  const rows = enriched.map(s => [
+  const ordered = sortRows('subnets', enriched, {
+    subnet: s => s.name.toLowerCase(),
+    space: s => s.claimed,
+    scan: s => s.last_run?.started_at || null,
+    status: s => !s.scan_enabled ? 3 : !s.last_run ? 2 : !s.last_run.ok ? 1 : 0,
+  });
+  const rows = ordered.map(s => [
     h('td', {},
       h('a', { class: 'name-link', href: '#/subnet/' + s.id }, s.name),
       h('div', { class: 'sub-line' },
@@ -202,9 +240,14 @@ async function subnetsView() {
     h('td', {}, h('span', { class: 'scan-time' }, s.last_run ? ago(s.last_run.started_at) : 'never')),
     h('td', {}, statusFor(s)),
   ]);
-  const headers = [{ label: 'Subnet', width: '38%' }, { label: 'Address space', width: '32%' }, { label: 'Last scan', width: '15%' }, { label: 'Status', width: '15%' }];
+  const headers = [
+    sortHeader('subnets', 'subnet', 'Subnet', '38%'),
+    sortHeader('subnets', 'space', 'Address space', '32%'),
+    sortHeader('subnets', 'scan', 'Last scan', '15%'),
+    sortHeader('subnets', 'status', 'Status', '15%'),
+  ];
   const tableEl = n
-    ? table(headers, rows, { onRow: i => go('#/subnet/' + enriched[i].id) })
+    ? table(headers, rows, { onRow: i => go('#/subnet/' + ordered[i].id) })
     : h('div', { class: 'empty' }, h('strong', {}, 'No subnets yet'), 'Add the network you want to name, for example 192.168.1.0/24.');
 
   render(head, overview, tableEl);
@@ -214,14 +257,8 @@ async function subnetsView() {
 let tab = 'addresses';
 let sel = undefined;
 let lastSubnetId = null;
-let stateSort = null;
 let subnetQ = '';
 let freeDays = 30;
-
-function toggleStateSort() {
-  stateSort = stateSort === 'asc' ? 'desc' : 'asc';
-  route();
-}
 
 function claimDialog(ip, hint, devices) {
   const sug = hint.suggested_device;
@@ -324,7 +361,7 @@ function editAddressPanel(a, devices) {
 }
 
 async function subnetView(id) {
-  if (lastSubnetId !== id) { lastSubnetId = id; tab = 'addresses'; sel = undefined; stateSort = null; subnetQ = ''; }
+  if (lastSubnetId !== id) { lastSubnetId = id; tab = 'addresses'; sel = undefined; subnetQ = ''; }
   const [s, unclaimedRows, devices] = await Promise.all([
     api('/subnets/' + id),
     api(`/subnets/${id}/unclaimed`),
@@ -368,7 +405,7 @@ async function subnetView(id) {
       ['runs', 'Scan runs'],
     ].map(([k, label]) => h('button', {
       type: 'button', class: tab === k ? 'on' : '',
-      onclick: () => { tab = k; sel = undefined; stateSort = null; route(); },
+      onclick: () => { tab = k; sel = undefined; route(); },
     }, label)),
     h('div', { class: 'search-wrap tabs-search' },
       h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('circle', { cx: '11', cy: '11', r: '7' }), h('path', { d: 'm20 20-3.5-3.5' })),
@@ -380,15 +417,17 @@ async function subnetView(id) {
     const hit = (...parts) => !q || parts.filter(Boolean).join(' ').toLowerCase().includes(q);
     let body;
     if (tab === 'addresses') {
-      const items = [
+      const filtered = [
         ...addresses.map(a => ({ kind: 'claimed', ip: a.ip, a, state: isStale(a.last_seen) ? 'not seen lately' : 'claimed' })),
         ...unclaimedRows.map(u => ({ kind: 'unclaimed', ip: u.ip, u, state: 'unclaimed' })),
-      ].filter(it => hit(it.ip, it.state, it.a?.device_name, it.a?.macs, it.a?.notes, it.u?.mac, it.u?.vendor)).sort((x, y) => {
-        if (!stateSort) return ipKey(x.ip) - ipKey(y.ip);
-        const rank = { claimed: 0, unclaimed: 1, 'not seen lately': 2 };
-        const d = (rank[x.state] ?? 9) - (rank[y.state] ?? 9);
-        if (d) return stateSort === 'asc' ? d : -d;
-        return ipKey(x.ip) - ipKey(y.ip);
+      ].filter(it => hit(it.ip, it.state, it.a?.device_name, it.a?.macs, it.a?.notes, it.u?.mac, it.u?.vendor));
+      const stateRank = { claimed: 0, unclaimed: 1, 'not seen lately': 2 };
+      const items = sortRows('subnet-addresses', filtered, {
+        ip: it => ipKey(it.ip),
+        device: it => it.kind === 'claimed' && it.a.device_id ? it.a.device_name : null,
+        mac: it => (it.kind === 'claimed' ? it.a.macs : it.u.mac) || null,
+        seen: it => (it.kind === 'claimed' ? it.a.last_seen : it.u.last_seen) || null,
+        state: it => stateRank[it.state] ?? 9,
       });
       const rows = items.map(it => {
         if (it.kind === 'claimed') {
@@ -404,7 +443,13 @@ async function subnetView(id) {
         const u = it.u;
         return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mu' }, 'Unknown'), h('td', { class: 'mono' }, u.mac || ''), h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen))), h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot wa' }), 'Unclaimed'))];
       });
-      const headers = [{ label: 'IP', width: '20%' }, { label: 'Device', width: '26%' }, { label: 'MAC', width: '18%' }, { label: 'Last seen', width: '16%' }, { label: 'State', width: '20%', onSort: toggleStateSort, sort: stateSort, ariaLabel: 'sort by state' }];
+      const headers = [
+        sortHeader('subnet-addresses', 'ip', 'IP', '20%'),
+        sortHeader('subnet-addresses', 'device', 'Device', '26%'),
+        sortHeader('subnet-addresses', 'mac', 'MAC', '18%'),
+        sortHeader('subnet-addresses', 'seen', 'Last seen', '16%'),
+        sortHeader('subnet-addresses', 'state', 'State', '20%'),
+      ];
       const tableEl = items.length
         ? table(headers, rows, {
             onRow: i => { const it = items[i]; if (it.kind === 'claimed') { sel = { kind: 'edit', addr: it.a }; route(); } },
@@ -414,31 +459,57 @@ async function subnetView(id) {
       const panel = sel?.kind === 'edit' ? editAddressPanel(sel.addr, devices) : null;
       body = panel ? h('div', { class: 'row' }, tableEl, panel) : tableEl;
     } else if (tab === 'unclaimed') {
-      const list = unclaimedRows.filter(u => hit(u.ip, u.mac, u.vendor, u.suggested_device?.name));
+      const filtered = unclaimedRows.filter(u => hit(u.ip, u.mac, u.vendor, u.suggested_device?.name));
+      const list = sortRows('subnet-unclaimed', filtered, {
+        ip: u => ipKey(u.ip),
+        mac: u => u.mac || null,
+        vendor: u => u.vendor || null,
+        seen: u => u.last_seen || null,
+      });
       const rows = list.map(u => {
         const vendor = h('div', {}, u.vendor || '—',
           u.suggested_device ? h('div', { class: 'sub-line' }, 'same MAC as ', h('a', { class: 'name-link', href: '#/devices/' + u.suggested_device.id }, u.suggested_device.name)) : null);
         return [h('td', { class: 'mono' }, u.ip), h('td', { class: 'mono' }, u.mac || ''), vendor, h('td', {}, h('span', { class: 'scan-time' }, ago(u.last_seen)))];
       });
-      const headers = [{ label: 'IP', width: '20%' }, { label: 'MAC', width: '24%' }, { label: 'Vendor', width: '32%' }, { label: 'Last seen', width: '24%' }];
+      const headers = [
+        sortHeader('subnet-unclaimed', 'ip', 'IP', '20%'),
+        sortHeader('subnet-unclaimed', 'mac', 'MAC', '24%'),
+        sortHeader('subnet-unclaimed', 'vendor', 'Vendor', '32%'),
+        sortHeader('subnet-unclaimed', 'seen', 'Last seen', '24%'),
+      ];
       body = list.length
         ? table(headers, rows, { onRow: i => claimDialog(list[i].ip, list[i], devices) })
         : h('div', { class: 'empty' }, h('strong', {}, q ? 'No matches' : 'No unclaimed addresses'), q ? 'Try a different search.' : 'Every IP the scanner has seen is already named.');
     } else if (tab === 'free') {
       const label = freeData?.label || 'probably free';
-      const ips = (freeData?.ips || []).filter(x => hit(x.ip, x.last_seen ? ago(x.last_seen) : 'never'));
-      const sortedIps = stateSort ? ips.slice().sort((a, b) => (stateSort === 'asc' ? 1 : -1) * (ipKey(a.ip) - ipKey(b.ip))) : ips;
-      const rows = sortedIps.map(x => [
+      const filtered = (freeData?.ips || []).filter(x => hit(x.ip, x.last_seen ? ago(x.last_seen) : 'never'));
+      const ips = sortRows('subnet-free', filtered, {
+        ip: x => ipKey(x.ip),
+        seen: x => x.last_seen || null,
+        state: x => 0,
+      });
+      const rows = ips.map(x => [
         h('td', { class: 'mono' }, x.ip),
         h('td', {}, h('span', { class: 'scan-time' }, ago(x.last_seen))),
         h('td', {}, h('span', { class: 'status' }, h('i', { class: 'dot free' }), label)),
       ]);
-      const headers = [{ label: 'IP', width: '40%' }, { label: 'Last seen', width: '30%' }, { label: 'State', width: '30%', onSort: toggleStateSort, sort: stateSort, ariaLabel: 'sort by state' }];
-      body = sortedIps.length
-        ? table(headers, rows, { onRow: i => claimDialog(sortedIps[i].ip, { freeDays: freeDays }, devices) })
+      const headers = [
+        sortHeader('subnet-free', 'ip', 'IP', '40%'),
+        sortHeader('subnet-free', 'seen', 'Last seen', '30%'),
+        sortHeader('subnet-free', 'state', 'State', '30%'),
+      ];
+      body = ips.length
+        ? table(headers, rows, { onRow: i => claimDialog(ips[i].ip, { freeDays: freeDays }, devices) })
         : h('div', { class: 'empty' }, h('strong', {}, q ? 'No matches' : 'No free IPs found'), q ? 'Try a different search.' : 'Try a wider no-sighting window.');
     } else {
-      const list = runs.filter(r => hit(ago(r.started_at), r.started_at, r.ok ? 'ok' : 'rejected', r.error, r.host_count, r.duration_ms));
+      const filtered = runs.filter(r => hit(ago(r.started_at), r.started_at, r.ok ? 'ok' : 'rejected', r.error, r.host_count, r.duration_ms));
+      const list = sortRows('subnet-runs', filtered, {
+        started: r => r.started_at || null,
+        result: r => r.ok ? 0 : 1,
+        hosts: r => r.host_count ?? 0,
+        duration: r => r.duration_ms ?? 0,
+        error: r => r.error || null,
+      });
       const rows = list.map(r => [
         h('td', {}, h('span', { class: 'scan-time' }, ago(r.started_at))),
         h('td', {}, r.ok
@@ -448,7 +519,13 @@ async function subnetView(id) {
         h('td', { class: 'mono' }, r.duration_ms + ' ms'),
         h('td', {}, r.error || ''),
       ]);
-      const headers = [{ label: 'Started', width: '20%' }, { label: 'Result', width: '14%' }, { label: 'Hosts', width: '10%' }, { label: 'Duration', width: '14%' }, { label: 'Error', width: '42%' }];
+      const headers = [
+        sortHeader('subnet-runs', 'started', 'Started', '20%'),
+        sortHeader('subnet-runs', 'result', 'Result', '14%'),
+        sortHeader('subnet-runs', 'hosts', 'Hosts', '10%'),
+        sortHeader('subnet-runs', 'duration', 'Duration', '14%'),
+        sortHeader('subnet-runs', 'error', 'Error', '42%'),
+      ];
       body = list.length ? table(headers, rows) : h('div', { class: 'empty' }, h('strong', {}, q ? 'No matches' : 'No scan runs yet'), q ? 'Try a different search.' : 'The scanner posts here after its first pass.');
     }
     return body;
@@ -589,18 +666,32 @@ async function devicesView(id) {
   else if (id) target = await api('/devices/' + id);
   const withAddr = ds.filter(d => d.addresses.length).length;
 
-  const buildTable = list => table(
-    [{ label: 'Name', width: '22%' }, { label: 'Addresses', width: '30%' }, { label: 'Last seen', width: '14%' }, { label: 'Notes', width: '22%' }, { label: 'Actions', width: '12%' }],
-    list.map(d => [
-      h('td', {}, h('a', { class: 'name-link', href: '#/devices/' + d.id }, d.name)),
-      h('td', {}, d.addresses.length
-        ? h('div', { class: 'chips' }, d.addresses.map(a => h('span', { class: 'tag' }, a.ip)))
-        : h('span', { class: 'mu' }, 'No addresses')),
-      h('td', {}, h('span', { class: 'scan-time' }, ago(d.last_seen))),
-      h('td', { class: 'notes-cell' }, d.notes || ''),
-      h('td', {}, h('button', { class: 'btn2 btn-sm', type: 'button', onclick: () => openEditDeviceModal(d) }, 'Edit')),
-    ]),
-    { onRow: i => openEditDeviceModal(list[i]) });
+  const buildTable = list => {
+    const ordered = sortRows('devices', list, {
+      name: d => d.name.toLowerCase(),
+      addr: d => d.addresses.length ? Math.min(...d.addresses.map(a => ipKey(a.ip))) : null,
+      seen: d => d.last_seen || null,
+      notes: d => d.notes || null,
+    });
+    return table(
+      [
+        sortHeader('devices', 'name', 'Name', '22%'),
+        sortHeader('devices', 'addr', 'Addresses', '30%'),
+        sortHeader('devices', 'seen', 'Last seen', '14%'),
+        sortHeader('devices', 'notes', 'Notes', '22%'),
+        { label: 'Actions', width: '12%' },
+      ],
+      ordered.map(d => [
+        h('td', {}, h('a', { class: 'name-link', href: '#/devices/' + d.id }, d.name)),
+        h('td', {}, d.addresses.length
+          ? h('div', { class: 'chips' }, d.addresses.map(a => h('span', { class: 'tag' }, a.ip)))
+          : h('span', { class: 'mu' }, 'No addresses')),
+        h('td', {}, h('span', { class: 'scan-time' }, ago(d.last_seen))),
+        h('td', { class: 'notes-cell' }, d.notes || ''),
+        h('td', {}, h('button', { class: 'btn2 btn-sm', type: 'button', onclick: () => openEditDeviceModal(d) }, 'Edit')),
+      ]),
+      { onRow: i => openEditDeviceModal(ordered[i]) });
+  };
 
   const listBox = h('div', { class: 'list-col' });
   const renderList = list => listBox.replaceChildren(list.length ? buildTable(list) : h('div', { class: 'empty' }, h('strong', {}, devicesQ ? 'No devices match' : 'No devices yet'), devicesQ ? 'Try a different name, IP, or MAC.' : 'Add a device or claim an IP from a subnet.'));
