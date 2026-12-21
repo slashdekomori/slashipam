@@ -1,0 +1,43 @@
+name: slashipam-dev
+
+services:
+  base:
+    image: slashipam-base:dev
+    build: { context: ., dockerfile: base/Dockerfile }
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18081:8080"
+    environment:
+      SCANNER_TOKEN: ${SCANNER_TOKEN:-}
+    volumes: [ipam-data:/data]
+    networks: [proxy]
+    labels:
+      - wud.watch=false
+      - traefik.enable=true
+      - traefik.http.routers.slashipam-dev.rule=Host(`slashipam-dev.${DOMAIN}`)
+      - traefik.http.routers.slashipam-dev.entrypoints=websecure
+      - traefik.http.routers.slashipam-dev.middlewares=internal-only@file,secure-headers@file,auth@file
+      - traefik.http.services.slashipam-dev.loadbalancer.server.port=8080
+      - nfrastack.herald.record.type=A
+      - nfrastack.herald.target=${LAN_IP:-192.168.0.121}
+
+  scanner:
+    image: slashipam-scanner:dev
+    build: { context: ., dockerfile: scanner/Dockerfile }
+    restart: unless-stopped
+    labels:
+      - wud.watch=false
+    depends_on: [base]
+    network_mode: host
+    cap_add: [NET_RAW, NET_ADMIN]
+    environment:
+      BASE_URL: http://127.0.0.1:18081
+      SCANNER_TOKEN: ${SCANNER_TOKEN:-}
+      SCAN_INTERVAL_SECONDS: ${SCAN_INTERVAL_SECONDS:-300}
+
+networks:
+  proxy:
+    external: true
+
+volumes:
+  ipam-data:
