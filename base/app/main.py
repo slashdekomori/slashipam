@@ -68,6 +68,17 @@ def subnet_for_ip(c, ip):
             return subnet_dict(r)
     return None
 
+def check_claimable(sn, ip):
+    a, net = ipaddress.IPv4Address(ip), ipaddress.IPv4Network(sn["cidr"])
+    if net.prefixlen < 31 and a in (net.network_address, net.broadcast_address):
+        err(422, f"{ip} is the network or broadcast address")
+
+def prune_sightings_in(c, cidr, inside=True):
+    net = ipaddress.IPv4Network(cidr)
+    ips = [r[0] for r in c.execute("SELECT DISTINCT ip FROM sightings")
+           if (ipaddress.IPv4Address(r[0]) in net) == inside]
+    c.executemany("DELETE FROM sightings WHERE ip=?", [(ip,) for ip in ips])
+
 def host_count(net):
     return net.num_addresses - 2 if net.prefixlen < 31 else net.num_addresses
 
@@ -118,6 +129,14 @@ class SubnetIn(BaseModel):
 class DeviceIn(BaseModel):
     name: str = Field(min_length=1)
     notes: str = ""
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        v = v.strip()
+        if not v:
+            raise ValueError("Device name must not be blank")
+        return v
 
 
 class ClaimIn(BaseModel):
@@ -197,16 +216,18 @@ def update_subnet(sid: int, b: SubnetIn, c=DB):
     with c:
         c.execute("UPDATE subnets SET cidr=?,name=?,interface=?,mode=?,exclude=?,scan_enabled=?,notes=? WHERE id=?",
                   (b.cidr, b.name, b.interface, b.mode, json.dumps(b.exclude), int(b.scan_enabled), b.notes, sid))
+        prune_sightings_in(c, b.cidr, inside=False)
     return subnet_summary(c, get_subnet(c, sid))
 
 @app.delete("/api/subnets/{sid}", status_code=204)
 def delete_subnet(sid: int, c=DB):
-    get_subnet(c, sid)
+    sn = get_subnet(c, sid)
     n = c.execute("SELECT COUNT(*) FROM addresses WHERE subnet_id=?", (sid,)).fetchone()[0]
     if n:
         err(409, f"Subnet still has {n} claimed address(es). Release them first.")
     with c:
         c.execute("DELETE FROM subnets WHERE id=?", (sid,))
+        prune_sightings_in(c, sn["cidr"])
     return Response(status_code=204)
 
 @app.get("/api/subnets/{sid}/addresses")
@@ -219,8 +240,11 @@ def unclaimed(sid: int, c=DB):
     sn = get_subnet(c, sid)
     net, excl = ipaddress.IPv4Network(sn["cidr"]), set(sn["exclude"])
     claimed = {r[0] for r in c.execute("SELECT ip FROM addresses WHERE subnet_id=?", (sid,))}
+    latest = {}
+    for r in c.execute("SELECT * FROM sightings ORDER BY last_seen, rowid"):
+        latest[r["ip"]] = r
     out = []
-    for r in c.execute("SELECT * FROM sightings"):
+    for r in latest.values():
         ip = r["ip"]
         if ip in claimed or ip in excl or ipaddress.IPv4Address(ip) not in net:
             continue
@@ -311,6 +335,7 @@ def claim(b: ClaimIn, c=DB):
     sn = subnet_for_ip(c, ip)
     if not sn:
         err(422, f"{ip} is not inside any subnet")
+    check_claimable(sn, ip)
     if b.device_id is not None:
         get_device(c, b.device_id)
     try:
@@ -350,7 +375,9 @@ def release(ip: str, c=DB):
 # ---------- scanner ----------
 def scanner_auth(authorization: str = Header(default="")):
     tok = os.environ.get("SCANNER_TOKEN", "")
-    if tok and authorization != f"Bearer {tok}":
+    if not tok:
+        err(401, "Scanner token not configured")
+    if authorization != f"Bearer {tok}":
         err(401, "Bad or missing scanner token")
 
 @app.get("/api/scanner/config", dependencies=[Depends(scanner_auth)])
@@ -387,7 +414,7 @@ def ingest(b: RunIn, response: Response, c=DB):
                 if a not in net or ip in excl or (net.prefixlen < 31 and a in (net.network_address, net.broadcast_address)):
                     ignored += 1
                     continue
-                keep[(ip, "" if routed else norm_mac(h.mac))] = "" if routed else h.vendor.strip()
+                keep[ip] = ("" if routed else norm_mac(h.mac), "" if routed else h.vendor.strip())
             if not keep:
                 cutoff = now(datetime.now(timezone.utc) - timedelta(days=7))
                 prev = c.execute("SELECT host_count FROM runs WHERE subnet_id=? AND ok=1 AND host_count>0 AND started_at>=? ORDER BY started_at DESC LIMIT 1",
@@ -396,7 +423,8 @@ def ingest(b: RunIn, response: Response, c=DB):
                     record(False, f"suspiciously empty: 0 hosts, previous run saw {prev[0]}", 0)
                     return {"status": "rejected_empty", "host_count": 0, "ignored": ignored}
             t = now()
-            for (ip, mac), vendor in keep.items():
+            for ip, (mac, vendor) in keep.items():
+                c.execute("DELETE FROM sightings WHERE ip=? AND mac<>?", (ip, mac))
                 c.execute("""INSERT INTO sightings(ip,mac,vendor,first_seen,last_seen) VALUES(?,?,?,?,?)
                     ON CONFLICT(ip,mac) DO UPDATE SET last_seen=excluded.last_seen,
                     vendor=CASE WHEN excluded.vendor<>'' THEN excluded.vendor ELSE sightings.vendor END""", (ip, mac, vendor, t, t))
@@ -431,6 +459,7 @@ async def import_csv(request: Request, c=DB):
             sn = subnet_for_ip(c, ip)
             if not sn:
                 raise ValueError("not inside any subnet")
+            check_claimable(sn, ip)
             if c.execute("SELECT 1 FROM addresses WHERE ip=?", (ip,)).fetchone():
                 skipped += 1
                 continue

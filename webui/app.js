@@ -11,11 +11,13 @@ dark.addEventListener('change', () => {
   try { localStorage.setItem('ipam-theme', light ? 'light' : 'dark'); } catch {}
 });
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'text']);
 const h = (t, a = {}, ...k) => {
-  const e = document.createElement(t);
+  const e = SVG_TAGS.has(t) ? document.createElementNS(SVG_NS, t) : document.createElement(t);
   for (const [x, v] of Object.entries(a)) {
     if (x.startsWith('on')) { if (v) e.addEventListener(x.slice(2), v); }
-    else if (x === 'class') { if (v) e.className = v; }
+    else if (x === 'class') { if (v) e.setAttribute('class', v); }
     else if (v !== false && v != null) e.setAttribute(x, v === true ? '' : v);
   }
   for (const c of k.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c));

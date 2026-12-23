@@ -45,5 +45,5 @@ Interactive API docs live at `/docs`.
 - **M2 fixture**: `scanner/tests/fixtures/arp-scan-sample.txt` is hand-written. Replace it with your own capture
   (`sudo arp-scan --interface=eth0 --plain --localnet > scanner/tests/fixtures/arp-scan-real.txt`) and add a test for it.
   The parser test picks up the first `arp-scan*.txt` alphabetically, so rename or adjust if you keep both.
-- No auth on the UI/API (0.1 has no users). Keep it on a trusted network. `SCANNER_TOKEN` protects the two scanner endpoints.
+- No auth on the UI/API (0.1 has no users). Keep it on a trusted network. `SCANNER_TOKEN` protects the two scanner endpoints and must be set; they reject requests while it is empty.
 - Not in 0.1: states, events, users, audit log, `device_macs`.
