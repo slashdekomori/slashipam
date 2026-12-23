@@ -9,7 +9,11 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   image:
+    needs: test
     runs-on: [self-hosted, docker]
     strategy:
       fail-fast: false
