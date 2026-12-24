@@ -7,8 +7,6 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:18081:8080"
-    environment:
-      SCANNER_TOKEN: ${SCANNER_TOKEN:-}
     volumes: [ipam-data:/data]
     networks: [proxy]
     labels:
@@ -27,13 +25,12 @@ services:
     restart: unless-stopped
     labels:
       - wud.watch=false
-    depends_on: [base]
     network_mode: host
     cap_add: [NET_RAW, NET_ADMIN]
+    volumes: [ipam-data:/data]
     environment:
-      BASE_URL: http://127.0.0.1:18081
-      SCANNER_TOKEN: ${SCANNER_TOKEN:-}
-      SCAN_INTERVAL_SECONDS: ${SCAN_INTERVAL_SECONDS:-300}
+      IPAM_DB: /data/ipam.db
+      SCAN_TICK_SECONDS: ${SCAN_TICK_SECONDS:-60}
 
 networks:
   proxy:

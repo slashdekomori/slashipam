@@ -3,9 +3,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
-from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -110,6 +109,7 @@ class SubnetIn(BaseModel):
     mode: Literal["l2", "routed"] = "l2"
     exclude: list[str] = []
     scan_enabled: bool = True
+    scan_interval_minutes: int = Field(default=5, ge=1)
     notes: str = ""
 
     @field_validator("cidr")
@@ -157,22 +157,6 @@ class AddressPatch(BaseModel):
     device_id: Optional[int] = None  # send null to detach
 
 
-class HostIn(BaseModel):
-    ip: str
-    mac: str = ""
-    vendor: str = ""
-
-
-class RunIn(BaseModel):
-    id: UUID
-    subnet_id: int
-    started_at: str
-    duration_ms: int = 0
-    ok: bool
-    error: str = ""
-    hosts: list[HostIn] = []
-
-
 # ---------- subnets ----------
 def check_overlap(c, cidr, ignore=None):
     n = ipaddress.IPv4Network(cidr)
@@ -197,8 +181,8 @@ def list_subnets(c=DB):
 def create_subnet(b: SubnetIn, c=DB):
     check_overlap(c, b.cidr)
     with c:
-        cur = c.execute("INSERT INTO subnets(cidr,name,interface,mode,exclude,scan_enabled,notes) VALUES(?,?,?,?,?,?,?)",
-                        (b.cidr, b.name, b.interface, b.mode, json.dumps(b.exclude), int(b.scan_enabled), b.notes))
+        cur = c.execute("INSERT INTO subnets(cidr,name,interface,mode,exclude,scan_enabled,scan_interval_minutes,notes) VALUES(?,?,?,?,?,?,?,?)",
+                        (b.cidr, b.name, b.interface, b.mode, json.dumps(b.exclude), int(b.scan_enabled), b.scan_interval_minutes, b.notes))
     return subnet_summary(c, get_subnet(c, cur.lastrowid))
 
 @app.get("/api/subnets/{sid}")
@@ -214,8 +198,8 @@ def update_subnet(sid: int, b: SubnetIn, c=DB):
         if ipaddress.IPv4Address(r["ip"]) not in net:
             err(409, f"Claimed address {r['ip']} would fall outside {b.cidr}")
     with c:
-        c.execute("UPDATE subnets SET cidr=?,name=?,interface=?,mode=?,exclude=?,scan_enabled=?,notes=? WHERE id=?",
-                  (b.cidr, b.name, b.interface, b.mode, json.dumps(b.exclude), int(b.scan_enabled), b.notes, sid))
+        c.execute("UPDATE subnets SET cidr=?,name=?,interface=?,mode=?,exclude=?,scan_enabled=?,scan_interval_minutes=?,notes=? WHERE id=?",
+                  (b.cidr, b.name, b.interface, b.mode, json.dumps(b.exclude), int(b.scan_enabled), b.scan_interval_minutes, b.notes, sid))
         prune_sightings_in(c, b.cidr, inside=False)
     return subnet_summary(c, get_subnet(c, sid))
 
@@ -371,68 +355,6 @@ def release(ip: str, c=DB):
     if not cur.rowcount:
         err(404, "Address not claimed")
     return Response(status_code=204)
-
-# ---------- scanner ----------
-def scanner_auth(authorization: str = Header(default="")):
-    tok = os.environ.get("SCANNER_TOKEN", "")
-    if not tok:
-        err(401, "Scanner token not configured")
-    if authorization != f"Bearer {tok}":
-        err(401, "Bad or missing scanner token")
-
-@app.get("/api/scanner/config", dependencies=[Depends(scanner_auth)])
-def scanner_config(c=DB):
-    return {"subnets": [{k: s[k] for k in ("id", "cidr", "interface", "mode", "exclude")}
-                        for s in map(subnet_dict, c.execute("SELECT * FROM subnets WHERE scan_enabled=1"))]}
-
-@app.post("/api/scanner/runs", status_code=201, dependencies=[Depends(scanner_auth)])
-def ingest(b: RunIn, response: Response, c=DB):
-    rid = str(b.id)
-    sn = get_subnet(c, b.subnet_id)
-    if c.execute("SELECT 1 FROM runs WHERE id=?", (rid,)).fetchone():
-        response.status_code = 200
-        return {"status": "replayed"}
-
-    def record(ok, error, count):
-        c.execute("INSERT INTO runs(id,subnet_id,started_at,duration_ms,ok,error,host_count) VALUES(?,?,?,?,?,?,?)",
-                  (rid, b.subnet_id, b.started_at, b.duration_ms, int(ok), error, count))
-
-    try:
-        with c:
-            if not b.ok:
-                record(False, b.error or "scan failed", 0)
-                return {"status": "recorded_failed", "host_count": 0, "ignored": 0}
-            net, excl, routed = ipaddress.IPv4Network(sn["cidr"]), set(sn["exclude"]), sn["mode"] == "routed"
-            keep, ignored = {}, 0
-            for h in b.hosts:
-                try:
-                    a = ipaddress.IPv4Address(h.ip.strip())
-                except ValueError:
-                    ignored += 1
-                    continue
-                ip = str(a)
-                if a not in net or ip in excl or (net.prefixlen < 31 and a in (net.network_address, net.broadcast_address)):
-                    ignored += 1
-                    continue
-                keep[ip] = ("" if routed else norm_mac(h.mac), "" if routed else h.vendor.strip())
-            if not keep:
-                cutoff = now(datetime.now(timezone.utc) - timedelta(days=7))
-                prev = c.execute("SELECT host_count FROM runs WHERE subnet_id=? AND ok=1 AND host_count>0 AND started_at>=? ORDER BY started_at DESC LIMIT 1",
-                                 (b.subnet_id, cutoff)).fetchone()
-                if prev:
-                    record(False, f"suspiciously empty: 0 hosts, previous run saw {prev[0]}", 0)
-                    return {"status": "rejected_empty", "host_count": 0, "ignored": ignored}
-            t = now()
-            for ip, (mac, vendor) in keep.items():
-                c.execute("DELETE FROM sightings WHERE ip=? AND mac<>?", (ip, mac))
-                c.execute("""INSERT INTO sightings(ip,mac,vendor,first_seen,last_seen) VALUES(?,?,?,?,?)
-                    ON CONFLICT(ip,mac) DO UPDATE SET last_seen=excluded.last_seen,
-                    vendor=CASE WHEN excluded.vendor<>'' THEN excluded.vendor ELSE sightings.vendor END""", (ip, mac, vendor, t, t))
-            record(True, "", len(keep))
-            return {"status": "accepted", "host_count": len(keep), "ignored": ignored}
-    except sqlite3.IntegrityError:  # concurrent replay of the same run id
-        response.status_code = 200
-        return {"status": "replayed"}
 
 # ---------- CSV ----------
 @app.get("/api/export/addresses.csv", response_class=PlainTextResponse)

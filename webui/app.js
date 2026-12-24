@@ -159,12 +159,13 @@ function subnetDialog(s) {
   const mode = h('select', {}, ['l2', 'routed'].map(m => h('option', { value: m, selected: s?.mode === m }, m === 'l2' ? 'l2 (same network, arp-scan)' : 'routed (ping sweep, no MACs)')));
   const excl = h('input', { value: (s?.exclude || []).join(', '), placeholder: '192.168.1.1, 192.168.1.2' });
   const scan = h('input', { type: 'checkbox', checked: s ? s.scan_enabled : true });
+  const interval = h('input', { type: 'number', min: 1, step: 1, value: s ? (s.scan_interval_minutes ?? 5) : 5 });
   const notes = h('textarea', { rows: 2 }, s?.notes || '');
   const body = h('div', {},
     h('div', { class: 'grid2' }, h('label', {}, 'CIDR', cidr), h('label', {}, 'Name', name)),
     h('div', { class: 'grid2' }, h('label', {}, 'Interface (scanner)', iface), h('label', {}, 'Mode', mode)),
     h('label', {}, 'Excluded IPs', excl),
-    h('label', { class: 'chk' }, scan, 'Scan this subnet'),
+    h('div', { class: 'grid2' }, h('label', { class: 'chk' }, scan, 'Scan this subnet'), h('label', {}, 'Scan every (minutes)', interval)),
     h('label', {}, 'Notes', notes));
   const buttons = [];
   if (s) buttons.push(['Delete', async () => {
@@ -176,9 +177,12 @@ function subnetDialog(s) {
   buttons.push([s ? 'Save' : 'Add subnet', async () => {
     if (!cidr.value.trim()) throw new Error('CIDR is required');
     if (!name.value.trim()) throw new Error('Name is required');
+    const mins = Number(interval.value);
+    if (!Number.isInteger(mins) || mins < 1) throw new Error('Scan interval must be a whole number of minutes (1 or more)');
     const payload = {
       cidr: cidr.value.trim(), name: name.value.trim(), interface: iface.value.trim(), mode: mode.value,
-      notes: notes.value, scan_enabled: scan.checked, exclude: excl.value.split(/[\s,]+/).filter(Boolean),
+      notes: notes.value, scan_enabled: scan.checked, scan_interval_minutes: mins,
+      exclude: excl.value.split(/[\s,]+/).filter(Boolean),
     };
     if (s) { await api('/subnets/' + s.id, { method: 'PUT', body: payload }); await route(); }
     else { const n = await api('/subnets', { method: 'POST', body: payload }); location.hash = '#/subnet/' + n.id; }
@@ -381,7 +385,7 @@ async function subnetView(id) {
   const lastText = s.last_run
     ? `${s.last_run.ok ? 'last run' : 'last attempt'} ${ago(s.last_run.started_at)}${s.last_run.host_count != null ? `, ${s.last_run.host_count} hosts` : ''}`
     : 'no runs yet';
-  const meta = [s.mode, s.interface, s.scan_enabled ? '' : 'scanning off', lastText].filter(Boolean).join(' · ');
+  const meta = [s.mode, s.interface, s.scan_enabled ? `every ${s.scan_interval_minutes ?? 5} min` : 'scanning off', lastText].filter(Boolean).join(' · ');
 
   const head = h('div', { class: 'subnet-head' },
     h('div', { class: 'subnet-title' },

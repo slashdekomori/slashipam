@@ -647,92 +647,6 @@
         }
       }
     },
-    "/api/scanner/config": {
-      "get": {
-        "summary": "Scanner Config",
-        "operationId": "scanner_config_api_scanner_config_get",
-        "parameters": [
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/scanner/runs": {
-      "post": {
-        "summary": "Ingest",
-        "operationId": "ingest_api_scanner_runs_post",
-        "parameters": [
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RunIn"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/export/addresses.csv": {
       "get": {
         "summary": "Export Csv",
@@ -869,76 +783,6 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
-      "HostIn": {
-        "properties": {
-          "ip": {
-            "type": "string",
-            "title": "Ip"
-          },
-          "mac": {
-            "type": "string",
-            "title": "Mac",
-            "default": ""
-          },
-          "vendor": {
-            "type": "string",
-            "title": "Vendor",
-            "default": ""
-          }
-        },
-        "type": "object",
-        "required": [
-          "ip"
-        ],
-        "title": "HostIn"
-      },
-      "RunIn": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Id"
-          },
-          "subnet_id": {
-            "type": "integer",
-            "title": "Subnet Id"
-          },
-          "started_at": {
-            "type": "string",
-            "title": "Started At"
-          },
-          "duration_ms": {
-            "type": "integer",
-            "title": "Duration Ms",
-            "default": 0
-          },
-          "ok": {
-            "type": "boolean",
-            "title": "Ok"
-          },
-          "error": {
-            "type": "string",
-            "title": "Error",
-            "default": ""
-          },
-          "hosts": {
-            "items": {
-              "$ref": "#/components/schemas/HostIn"
-            },
-            "type": "array",
-            "title": "Hosts",
-            "default": []
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "subnet_id",
-          "started_at",
-          "ok"
-        ],
-        "title": "RunIn"
-      },
       "SubnetIn": {
         "properties": {
           "cidr": {
@@ -976,6 +820,12 @@
             "type": "boolean",
             "title": "Scan Enabled",
             "default": true
+          },
+          "scan_interval_minutes": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Scan Interval Minutes",
+            "default": 5
           },
           "notes": {
             "type": "string",

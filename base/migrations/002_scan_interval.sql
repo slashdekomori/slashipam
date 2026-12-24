@@ -1,0 +1,1 @@
+ALTER TABLE subnets ADD COLUMN scan_interval_minutes INTEGER NOT NULL DEFAULT 5;
