@@ -33,6 +33,28 @@ def seed_run(api, sid, hosts, ok=True, error=""):
     c.close()
 
 
+def test_redos_empty_when_table_missing(api):
+    assert api.get("/api/redos").json() == []
+
+
+def test_redos_lists_devices_without_guid(api):
+    from app import db
+    c = db.connect()
+    with c:
+        c.execute("CREATE TABLE redos_devices(guid TEXT PRIMARY KEY, dns_name TEXT NOT NULL, ip TEXT)")
+        c.executemany("INSERT INTO redos_devices VALUES(?,?,?)", [
+            ("g1", "pc-02.hospital.lan", "192.168.1.12"),
+            ("g2", "pc-01.hospital.lan", None),
+        ])
+    c.close()
+    r = api.get("/api/redos")
+    assert r.status_code == 200
+    assert r.json() == [
+        {"dns_name": "pc-01.hospital.lan", "ip": None},
+        {"dns_name": "pc-02.hospital.lan", "ip": "192.168.1.12"},
+    ]
+
+
 def test_claim_new_then_existing_and_409(api):
     subnet(api)
     a = api.post("/api/addresses", json={"ip": "192.168.1.10", "new_device": {"name": "NAS"}}).json()

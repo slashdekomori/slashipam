@@ -356,6 +356,14 @@ def release(ip: str, c=DB):
         err(404, "Address not claimed")
     return Response(status_code=204)
 
+# ---------- redos ----------
+@app.get("/api/redos")
+def list_redos(c=DB):
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='redos_devices'").fetchone():
+        return []
+    return [{"dns_name": r["dns_name"], "ip": r["ip"]}
+            for r in c.execute("SELECT dns_name, ip FROM redos_devices ORDER BY dns_name COLLATE NOCASE")]
+
 # ---------- CSV ----------
 @app.get("/api/export/addresses.csv", response_class=PlainTextResponse)
 def export_csv(c=DB):

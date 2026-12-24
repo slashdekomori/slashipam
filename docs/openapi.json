@@ -647,6 +647,22 @@
         }
       }
     },
+    "/api/redos": {
+      "get": {
+        "summary": "List Redos",
+        "operationId": "list_redos_api_redos_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/export/addresses.csv": {
       "get": {
         "summary": "Export Csv",

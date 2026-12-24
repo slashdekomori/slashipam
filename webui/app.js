@@ -736,17 +736,44 @@ async function devicesView(id) {
   }
 }
 
+/* ---------- redos ---------- */
+async function redosView() {
+  const list = await api('/redos');
+  const ordered = sortRows('redos', list, {
+    name: r => (r.dns_name || '').toLowerCase(),
+    ip: r => r.ip ? ipKey(r.ip) : null,
+  });
+  const rows = ordered.map(r => [
+    h('td', {}, r.dns_name),
+    h('td', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
+  ]);
+  const headers = [
+    sortHeader('redos', 'name', 'DNS name', '60%'),
+    sortHeader('redos', 'ip', 'IP', '40%'),
+  ];
+  const body = list.length
+    ? table(headers, rows)
+    : h('div', { class: 'empty' }, h('strong', {}, 'No RedOS devices yet'), 'The list is filled by the RedADM export.');
+  render(
+    h('div', { class: 'page-head' },
+      h('div', {},
+        h('h1', {}, 'RedOS'),
+        h('p', { class: 'page-sub' }, `${list.length} PC${list.length === 1 ? '' : 's'}`))),
+    body);
+}
+
 /* ---------- router ---------- */
 let routeSeq = 0;
 async function route() {
   const seq = ++routeSeq;
   const [p, id] = location.hash.slice(2).split('/');
-  const active = p === 'devices' || p === 'device' ? 'devices' : '';
+  const active = p === 'devices' || p === 'device' ? 'devices' : p === 'redos' ? 'redos' : '';
   document.querySelectorAll('.nav a[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === active));
   try {
     if (p === 'subnet') await subnetView(+id);
     else if (p === 'devices') await devicesView(id);
     else if (p === 'device') await devicesView(id);
+    else if (p === 'redos') await redosView();
     else await subnetsView();
   } catch (e) {
     if (seq === routeSeq) render(h('div', { class: 'empty' }, h('strong', {}, 'Something went wrong'), e.message));
