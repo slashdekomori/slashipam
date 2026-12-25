@@ -70,7 +70,7 @@ ansible-playbook -i ansible/inventory/test.yml ansible/deploy-agent.yml \
   -e gateway_url=http://<dev-host>:18082 -e agent_token=<token>
 ```
 
-The dev gateway port is published on `GATEWAY_BIND_IP` (default `127.0.0.1`) at port 18082.
+The dev gateway is published directly on port 18082 on all interfaces (so both LAN and hospital subnets can reach it).
 
 For all PCs, use the dynamic inventory built from `redos_devices` (needs `DATABASE_URL` and psycopg
 where ansible-playbook runs; host key is the DNS name, `ansible_host` is the IP or the DNS name when
