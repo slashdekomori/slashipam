@@ -123,7 +123,7 @@ services:
       DEPLOY_DRY_RUN: "true"
       DEPLOY_EXCLUDE: "10.210.10.*,10.150.170.*"
       PING_TIMEOUT_SECONDS: "1"
-      DEPLOY_FORKS: "20"
+      DEPLOY_FORKS: "4"
 
 networks:
   proxy:

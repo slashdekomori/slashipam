@@ -141,11 +141,20 @@
   changed_when: false
   failed_when: false
 
+- name: Read running agent binary checksum
+  ansible.builtin.raw: >-
+    pid=$(systemctl show -p MainPID --value redos-agent 2>/dev/null);
+    if [ -n "$pid" ] && [ "$pid" != "0" ]; then sha256sum /proc/$pid/exe 2>/dev/null | awk '{print $1}'; fi
+  register: running_sha
+  changed_when: false
+  failed_when: false
+
 - name: Enable and restart the agent
   ansible.builtin.raw: "systemctl daemon-reload && systemctl enable redos-agent && systemctl restart redos-agent"
   when: >-
     (binary_write is changed) or (unit_changed is changed) or
-    (env_changed is changed) or ((active_state.stdout | trim) != 'active')
+    (env_changed is changed) or ((active_state.stdout | trim) != 'active') or
+    ((running_sha.stdout | trim) != redos_agent_sha256)
 
 - name: Verify the agent is active
   ansible.builtin.raw: "systemctl is-active redos-agent"
