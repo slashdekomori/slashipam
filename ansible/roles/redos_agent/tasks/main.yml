@@ -70,24 +70,50 @@
   ansible.builtin.raw: "install -d -m 0750 /etc/redos-agent"
   changed_when: false
 
-- name: Install agent binary
-  ansible.builtin.copy:
-    src: "{{ redos_agent_binary }}"
-    dest: /usr/local/bin/redos-agent
-    owner: root
-    group: root
-    mode: "0755"
+- name: Copy agent binary to a temporary file
+  ansible.builtin.command:
+    argv: >-
+      {{ ((['sshpass', '-e'] if (ansible_password | default('') | length > 0) else [])
+          + ['scp', '-q', '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+             '-o', 'ConnectTimeout=5', '-o', 'NumberOfPasswordPrompts=1', redos_agent_binary,
+             (ansible_user | default('root')) ~ '@' ~ ansible_host ~ ':/usr/local/bin/redos-agent.new']) }}
+  environment:
+    SSHPASS: "{{ ansible_password | default('') }}"
+  delegate_to: localhost
+  become: false
+  no_log: true
   when: (remote_sha.stdout | trim) != redos_agent_sha256
-  register: binary_changed
+  register: binary_copy
+
+- name: Install copied agent binary
+  ansible.builtin.raw: "chmod 0755 /usr/local/bin/redos-agent.new && mv -f /usr/local/bin/redos-agent.new /usr/local/bin/redos-agent"
+  when: binary_copy is changed
+  register: binary_write
+
+- name: Read installed unit checksum
+  ansible.builtin.raw: "sha256sum /etc/systemd/system/redos-agent.service 2>/dev/null | awk '{print $1}'"
+  register: remote_unit_sha
+  changed_when: false
+  failed_when: false
 
 - name: Install systemd unit
-  ansible.builtin.copy:
-    src: "{{ redos_agent_unit }}"
-    dest: /etc/systemd/system/redos-agent.service
-    owner: root
-    group: root
-    mode: "0644"
+  ansible.builtin.raw: >-
+    printf '%s' '{{ lookup('file', redos_agent_unit) | b64encode }}' | base64 -d > /etc/systemd/system/redos-agent.service.tmp
+    && chmod 0644 /etc/systemd/system/redos-agent.service.tmp
+    && mv -f /etc/systemd/system/redos-agent.service.tmp /etc/systemd/system/redos-agent.service
+  when: (remote_unit_sha.stdout | trim) != (lookup('file', redos_agent_unit) | hash('sha256'))
   register: unit_changed
+
+- name: Build agent config content
+  ansible.builtin.set_fact:
+    redos_agent_env_content: "GATEWAY_URL={{ redos_agent_gateway_url }}\nAGENT_TOKEN={{ redos_agent_token }}\n"
+  no_log: true
+
+- name: Read installed config checksum
+  ansible.builtin.raw: "sha256sum /etc/redos-agent/agent.env 2>/dev/null | awk '{print $1}'"
+  register: remote_env_sha
+  changed_when: false
+  failed_when: false
 
 - name: Point gateway hostname to the gateway IP in /etc/hosts
   ansible.builtin.raw: >-
@@ -101,14 +127,11 @@
     - (redos_agent_gateway_host_ip | default('')) | length > 0
 
 - name: Write agent config
-  ansible.builtin.copy:
-    content: |
-      GATEWAY_URL={{ redos_agent_gateway_url }}
-      AGENT_TOKEN={{ redos_agent_token }}
-    dest: /etc/redos-agent/agent.env
-    owner: root
-    group: root
-    mode: "0600"
+  ansible.builtin.raw: >-
+    printf '%s' '{{ redos_agent_env_content | b64encode }}' | base64 -d > /etc/redos-agent/agent.env.tmp
+    && chmod 0600 /etc/redos-agent/agent.env.tmp
+    && mv -f /etc/redos-agent/agent.env.tmp /etc/redos-agent/agent.env
+  when: (remote_env_sha.stdout | trim) != (redos_agent_env_content | hash('sha256'))
   no_log: true
   register: env_changed
 
@@ -121,7 +144,7 @@
 - name: Enable and restart the agent
   ansible.builtin.raw: "systemctl daemon-reload && systemctl enable redos-agent && systemctl restart redos-agent"
   when: >-
-    (binary_changed is changed) or (unit_changed is changed) or
+    (binary_write is changed) or (unit_changed is changed) or
     (env_changed is changed) or ((active_state.stdout | trim) != 'active')
 
 - name: Verify the agent is active
