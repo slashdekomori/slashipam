@@ -46,10 +46,11 @@ mapping = {
 for env_key, var in mapping.items():
     if os.environ.get(env_key):
         vars_map[var] = os.environ[env_key]
+vars_map.setdefault("ansible_ssh_common_args", "-o ConnectTimeout=5 -o ConnectionAttempts=1")
 with open(os.environ["VARS_FILE"], "w") as f:
     json.dump(vars_map, f)
 PY
 
 INVENTORY="${REDOS_INVENTORY:-$ROOT/ansible/inventory.py}"
 export ANSIBLE_HOST_KEY_CHECKING="${ANSIBLE_HOST_KEY_CHECKING:-False}"
-ansible-playbook -i "$INVENTORY" "$ROOT/ansible/deploy-agent.yml" -e @"$VARS_FILE" "$@"
+ansible-playbook -i "$INVENTORY" "$ROOT/ansible/deploy-agent.yml" --forks "${REDOS_FORKS:-20}" -e @"$VARS_FILE" "$@"
