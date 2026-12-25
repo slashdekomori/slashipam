@@ -1,18 +1,45 @@
 services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-slashipam}
+      POSTGRES_USER: ${POSTGRES_USER:-slashipam}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks: [dbnet]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   base:
     build: { context: ., dockerfile: base/Dockerfile }
     restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
     ports: ["8080:8080"]
-    volumes: [ipam-data:/data]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+    networks: [dbnet]
+
   scanner:
     build: { context: ., dockerfile: scanner/Dockerfile }
     restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
     network_mode: host        # needed so arp-scan sees the real LAN
     cap_add: [NET_RAW, NET_ADMIN]
-    volumes: [ipam-data:/data]
     environment:
-      IPAM_DB: /data/ipam.db
+      DATABASE_URL: ${SCANNER_DATABASE_URL:?set SCANNER_DATABASE_URL in .env}
       SCAN_TICK_SECONDS: ${SCAN_TICK_SECONDS:-60}
+
+networks:
+  dbnet:
+
 volumes:
-  ipam-data:
-    name: ${IPAM_VOLUME:-ipam-data}
+  pg-data:

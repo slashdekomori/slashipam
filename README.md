@@ -4,8 +4,8 @@ A human-info IPAM: people name devices, a device can hold many IPs, and scans on
 (they never create, edit or delete devices or addresses).
 
 ```
-base/      FastAPI + SQLite. API, migrations, tests. Also serves the web UI.
-scanner/   polls the shared SQLite DB every minute, runs arp-scan (l2) / nmap ping sweep (routed) on due subnets, writes runs + sightings
+base/      FastAPI + PostgreSQL. API, migrations, tests. Also serves the web UI.
+scanner/   polls the shared PostgreSQL DB every minute, runs arp-scan (l2) / nmap ping sweep (routed) on due subnets, writes runs + sightings
 webui/     Plain HTML/JS/CSS, no build step
 docs/      openapi.json + example run and claim payloads (M0)
 ```
@@ -13,22 +13,25 @@ docs/      openapi.json + example run and claim payloads (M0)
 ## Run (M4)
 
 ```
-cp .env.example .env
+cp .env.example .env           # set POSTGRES_PASSWORD and the two DATABASE_URLs to match
 docker compose up -d --build
 ```
 Open http://localhost:8080, add a subnet (with its interface for l2; scan interval defaults to every 5 min),
-then use **Unclaimed -> Claim**. Base and scanner both mount the same `ipam-data` SQLite DB and never call each other:
+then use **Unclaimed -> Claim**. Base and scanner talk to the same Postgres `db` service and never call each other:
 the scanner checks the DB every minute and scans a subnet when its interval has elapsed, so either service can be down independently.
+Postgres is published only on 127.0.0.1 (`POSTGRES_PORT`, default 15432) so the host-networked scanner can reach it.
 The scanner uses host networking and NET_RAW so arp-scan can see the real LAN (Linux hosts).
-Docker Desktop on Mac/Windows can't do this; run the scanner on a Linux box with the same DB volume.
+Docker Desktop on Mac/Windows can't do this; run the scanner on a Linux box with the same Postgres service.
 
 ## Develop / test
 
 ```
-pip install -r base/requirements.txt pytest httpx
-(cd base && pytest) && (cd scanner && pytest)
+pip install -r base/requirements.txt -r scanner/requirements.txt pytest httpx
+# tests need a Postgres server (CI provides one as a service)
+docker run -d --name slashipam-test-pg -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 postgres:17-alpine
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres sh -c '(cd base && pytest) && (cd scanner && pytest)'
 python tools/export_openapi.py       # regenerates docs/openapi.json
-IPAM_DB=./dev.db uvicorn app.main:app --reload --app-dir base
+DATABASE_URL=postgresql://slashipam:pass@127.0.0.1:15432/slashipam uvicorn app.main:app --reload --app-dir base
 ```
 Interactive API docs live at `/docs`.
 
@@ -47,5 +50,5 @@ Interactive API docs live at `/docs`.
 - **M2 fixture**: `scanner/tests/fixtures/arp-scan-sample.txt` is hand-written. Replace it with your own capture
   (`sudo arp-scan --interface=eth0 --plain --localnet > scanner/tests/fixtures/arp-scan-real.txt`) and add a test for it.
   The parser test picks up the first `arp-scan*.txt` alphabetically, so rename or adjust if you keep both.
-- No auth on the UI/API (0.1 has no users). Keep it on a trusted network. Scanner endpoints were removed; the scanner talks to the DB directly (shared volume).
+- No auth on the UI/API (0.1 has no users). Keep it on a trusted network. Scanner endpoints were removed; the scanner talks to Postgres directly.
 - Not in 0.1: states, events, users, audit log, `device_macs`.

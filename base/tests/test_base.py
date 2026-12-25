@@ -1,14 +1,5 @@
 from datetime import datetime, timezone
 import pytest
-from fastapi.testclient import TestClient
-
-
-@pytest.fixture
-def api(tmp_path, monkeypatch):
-    monkeypatch.setenv("IPAM_DB", str(tmp_path / "t.db"))
-    from app import db, main
-    db.migrate()
-    return TestClient(main.app)
 
 
 def subnet(api, cidr="192.168.1.0/24", **kw):
@@ -20,16 +11,16 @@ def subnet(api, cidr="192.168.1.0/24", **kw):
 def seed_run(api, sid, hosts, ok=True, error=""):
     """Insert a run + sightings directly into the shared DB (base only reads them)."""
     from app import db
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = datetime.now(timezone.utc)
     c = db.connect()
-    with c:
+    with c.transaction():
         if ok:
             for h in hosts:
-                c.execute("""INSERT INTO sightings(ip,mac,vendor,first_seen,last_seen) VALUES(?,?,?,?,?)
+                c.execute("""INSERT INTO sightings(ip,mac,vendor,first_seen,last_seen) VALUES(%s,%s,%s,%s,%s)
                     ON CONFLICT(ip,mac) DO UPDATE SET last_seen=excluded.last_seen""",
                           (h["ip"], h.get("mac", "").lower(), h.get("vendor", ""), ts, ts))
-        c.execute("INSERT INTO runs(id,subnet_id,started_at,duration_ms,ok,error,host_count) VALUES(?,?,?,?,?,?,?)",
-                  (f"seed-{ts}-{sid}", sid, ts, 10, int(ok), error, len(hosts) if ok else 0))
+        c.execute("INSERT INTO runs(id,subnet_id,started_at,duration_ms,ok,error,host_count) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+                  (f"seed-{ts.isoformat()}-{sid}", sid, ts, 10, ok, error, len(hosts) if ok else 0))
     c.close()
 
 
@@ -40,12 +31,13 @@ def test_redos_empty_when_table_missing(api):
 def test_redos_lists_devices_without_guid(api):
     from app import db
     c = db.connect()
-    with c:
+    with c.transaction():
         c.execute("CREATE TABLE redos_devices(guid TEXT PRIMARY KEY, dns_name TEXT NOT NULL, ip TEXT)")
-        c.executemany("INSERT INTO redos_devices VALUES(?,?,?)", [
-            ("g1", "pc-02.hospital.lan", "192.168.1.12"),
-            ("g2", "pc-01.hospital.lan", None),
-        ])
+        with c.cursor() as cur:
+            cur.executemany("INSERT INTO redos_devices VALUES(%s,%s,%s)", [
+                ("g1", "pc-02.hospital.lan", "192.168.1.12"),
+                ("g2", "pc-01.hospital.lan", None),
+            ])
     c.close()
     r = api.get("/api/redos")
     assert r.status_code == 200

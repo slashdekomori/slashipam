@@ -1,8 +1,10 @@
-"""IPAM scanner: polls the shared SQLite DB for due subnets, scans them, writes runs + sightings."""
-import ipaddress, json, os, re, sqlite3, subprocess, sys, time, uuid
+"""IPAM scanner: polls the shared Postgres DB for due subnets, scans them, writes runs + sightings."""
+import ipaddress, json, os, re, subprocess, sys, time, uuid
 from datetime import datetime, timedelta, timezone
 
-DB_PATH = os.environ.get("IPAM_DB", "/data/ipam.db")
+import psycopg
+from psycopg.rows import dict_row
+
 TICK = int(os.environ.get("SCAN_TICK_SECONDS", "60"))
 DEFAULT_INTERVAL_MINUTES = 5
 TS_FMT = "%Y-%m-%dT%H:%M:%SZ"
@@ -51,10 +53,12 @@ def scan(sub):
 
 
 def now_ts():
-    return datetime.now(timezone.utc).strftime(TS_FMT)
+    return datetime.now(timezone.utc)
 
 
 def parse_ts(s):
+    if isinstance(s, datetime):
+        return s if s.tzinfo else s.replace(tzinfo=timezone.utc)
     return datetime.strptime(s, TS_FMT).replace(tzinfo=timezone.utc)
 
 
@@ -75,22 +79,17 @@ def is_due(sub, last_started, now_dt):
 
 
 def connect():
-    c = sqlite3.connect(DB_PATH, timeout=10)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA busy_timeout=10000")
-    c.execute("PRAGMA foreign_keys=ON")
-    c.execute("PRAGMA journal_mode=WAL")
-    return c
+    return psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, connect_timeout=10, autocommit=True)
 
 
 def record_run(c, sub, rid, started_at, duration_ms, err, hosts):
     """Validate hosts and write one run + sightings in a single transaction."""
     def record(ok, error, count):
-        c.execute("INSERT INTO runs(id,subnet_id,started_at,duration_ms,ok,error,host_count) VALUES(?,?,?,?,?,?,?)",
-                  (rid, sub["id"], started_at, duration_ms, int(ok), error, count))
+        c.execute("INSERT INTO runs(id,subnet_id,started_at,duration_ms,ok,error,host_count) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+                  (rid, sub["id"], started_at, duration_ms, ok, error, count))
 
     if err:
-        with c:
+        with c.transaction():
             record(False, err, 0)
         return {"status": "recorded_failed", "host_count": 0, "ignored": 0}
 
@@ -109,19 +108,19 @@ def record_run(c, sub, rid, started_at, duration_ms, err, hosts):
             continue
         keep[ip] = ("" if routed else norm_mac(h.get("mac")), "" if routed else (h.get("vendor") or "").strip())
 
-    with c:
+    with c.transaction():
         if not keep:
-            cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).strftime(TS_FMT)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=7)
             prev = c.execute(
-                "SELECT host_count FROM runs WHERE subnet_id=? AND ok=1 AND host_count>0 AND started_at>=? ORDER BY started_at DESC LIMIT 1",
+                "SELECT host_count FROM runs WHERE subnet_id=%s AND ok AND host_count>0 AND started_at>=%s ORDER BY started_at DESC LIMIT 1",
                 (sub["id"], cutoff)).fetchone()
             if prev:
-                record(False, f"suspiciously empty: 0 hosts, previous run saw {prev[0]}", 0)
+                record(False, f"suspiciously empty: 0 hosts, previous run saw {prev['host_count']}", 0)
                 return {"status": "rejected_empty", "host_count": 0, "ignored": ignored}
         t = now_ts()
         for ip, (mac, vendor) in keep.items():
-            c.execute("DELETE FROM sightings WHERE ip=? AND mac<>?", (ip, mac))
-            c.execute("""INSERT INTO sightings(ip,mac,vendor,first_seen,last_seen) VALUES(?,?,?,?,?)
+            c.execute("DELETE FROM sightings WHERE ip=%s AND mac<>%s", (ip, mac))
+            c.execute("""INSERT INTO sightings(ip,mac,vendor,first_seen,last_seen) VALUES(%s,%s,%s,%s,%s)
                 ON CONFLICT(ip,mac) DO UPDATE SET last_seen=excluded.last_seen,
                 vendor=CASE WHEN excluded.vendor<>'' THEN excluded.vendor ELSE sightings.vendor END""", (ip, mac, vendor, t, t))
         record(True, "", len(keep))
@@ -131,21 +130,21 @@ def record_run(c, sub, rid, started_at, duration_ms, err, hosts):
 def scan_once():
     try:
         c = connect()
-    except sqlite3.Error as e:
+    except psycopg.Error as e:
         print(f"db unavailable: {e}", flush=True)
         return
     try:
         try:
             rows = c.execute("SELECT id, cidr, interface, mode, exclude, scan_interval_minutes "
-                             "FROM subnets WHERE scan_enabled=1").fetchall()
-        except sqlite3.Error as e:
+                             "FROM subnets WHERE scan_enabled").fetchall()
+        except psycopg.Error as e:
             print(f"db not ready: {e}", flush=True)
             return
         now_dt = datetime.now(timezone.utc)
         for r in rows:
             sub = dict(r)
             sub["exclude"] = json.loads(sub["exclude"] or "[]")
-            last = c.execute("SELECT started_at FROM runs WHERE subnet_id=? ORDER BY started_at DESC LIMIT 1",
+            last = c.execute("SELECT started_at FROM runs WHERE subnet_id=%s ORDER BY started_at DESC LIMIT 1",
                              (sub["id"],)).fetchone()
             if not is_due(sub, last["started_at"] if last else None, now_dt):
                 continue
