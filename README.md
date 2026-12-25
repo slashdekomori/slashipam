@@ -49,7 +49,7 @@ Interactive API docs live at `/docs`.
 
 ## RedOS presence (dev)
 
-`redos-gateway` listens on `gateway-dev.<DOMAIN>` (internal-only, no login prompt; agents authenticate with
+`redos-gateway` listens on `gateway-dev.<DOMAIN>` (local-and-private networks, no login prompt; agents authenticate with
 `Authorization: Bearer $AGENT_TOKEN`). `POST /heartbeat` keeps the last 3 timestamps per machine ID;
 `POST /report` logs a row only when the reported data changed. Tables are created by the gateway with
 `CREATE TABLE IF NOT EXISTS`.
