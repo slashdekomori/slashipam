@@ -23,6 +23,8 @@ jobs:
             dockerfile: base/Dockerfile
           - name: scanner
             dockerfile: scanner/Dockerfile
+          - name: redos-gateway
+            dockerfile: redos-gateway/Dockerfile
     steps:
       - uses: actions/checkout@v4
 

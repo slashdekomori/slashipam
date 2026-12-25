@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install -r base/requirements.txt -r scanner/requirements.txt pytest httpx
+      - run: pip install -r base/requirements.txt -r scanner/requirements.txt -r redos-gateway/requirements.txt pytest httpx
 
       - name: Base tests
         working-directory: base
@@ -41,3 +41,17 @@ jobs:
       - name: Scanner tests
         working-directory: scanner
         run: pytest
+
+      - name: Gateway tests
+        working-directory: redos-gateway
+        run: pytest
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Agent tests and build
+        working-directory: redos-agent
+        run: |
+          go test ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=ci" -o /tmp/redos-agent .

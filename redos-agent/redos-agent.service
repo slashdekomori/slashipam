@@ -1,0 +1,14 @@
+[Unit]
+Description=RedOS agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/redos-agent/agent.env
+ExecStart=/usr/local/bin/redos-agent
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

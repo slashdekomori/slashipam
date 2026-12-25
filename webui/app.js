@@ -739,17 +739,42 @@ async function devicesView(id) {
 /* ---------- redos ---------- */
 async function redosView() {
   const list = await api('/redos');
-  const ordered = sortRows('redos', list, {
+  const onlineCount = list.filter(r => r.online).length;
+  const base = list.slice().sort((a, b) =>
+    (Number(b.online) - Number(a.online)) || (a.dns_name || '').localeCompare(b.dns_name || ''));
+  const ordered = sortRows('redos', base, {
     name: r => (r.dns_name || '').toLowerCase(),
     ip: r => r.ip ? ipKey(r.ip) : null,
+    hostname: r => (r.hostname || '').toLowerCase() || null,
+    status: r => r.online ? 0 : 1,
+    os: r => r.os_version || null,
+    seen: r => r.last_heartbeat || null,
+    agent: r => r.agent_version || null,
+    note: r => r.note || null,
   });
   const rows = ordered.map(r => [
     h('td', {}, r.dns_name),
-    h('td', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
+    h('td', {},
+      h('span', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
+      r.ip_conflict ? h('div', { class: 'sub-line wa-tx' }, 'IP conflict') : null),
+    h('td', { class: r.hostname ? '' : 'mu' }, r.hostname || '—'),
+    h('td', {}, r.online
+      ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Online')
+      : h('span', { class: 'status muted' }, h('i', { class: 'dot mu' }), 'Offline')),
+    h('td', { class: r.os_version ? '' : 'mu' }, r.os_version || '—'),
+    h('td', {}, h('span', { class: 'scan-time' }, r.last_heartbeat ? ago(r.last_heartbeat) : 'never')),
+    h('td', { class: r.agent_version ? 'mono' : 'mu' }, r.agent_version || '—'),
+    h('td', { class: 'notes-cell' }, r.note || ''),
   ]);
   const headers = [
-    sortHeader('redos', 'name', 'DNS name', '60%'),
-    sortHeader('redos', 'ip', 'IP', '40%'),
+    sortHeader('redos', 'name', 'DNS name', '18%'),
+    sortHeader('redos', 'ip', 'IP', '11%'),
+    sortHeader('redos', 'hostname', 'Hostname', '17%'),
+    sortHeader('redos', 'status', 'Status', '9%'),
+    sortHeader('redos', 'os', 'OS version', '11%'),
+    sortHeader('redos', 'seen', 'Last heartbeat', '10%'),
+    sortHeader('redos', 'agent', 'Agent', '8%'),
+    sortHeader('redos', 'note', 'Note', '16%'),
   ];
   const body = list.length
     ? table(headers, rows)
@@ -758,7 +783,7 @@ async function redosView() {
     h('div', { class: 'page-head' },
       h('div', {},
         h('h1', {}, 'RedOS'),
-        h('p', { class: 'page-sub' }, `${list.length} PC${list.length === 1 ? '' : 's'}`))),
+        h('p', { class: 'page-sub' }, `${list.length} PC${list.length === 1 ? '' : 's'} · ${onlineCount} online`))),
     body);
 }
 

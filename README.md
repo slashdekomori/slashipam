@@ -6,6 +6,8 @@ A human-info IPAM: people name devices, a device can hold many IPs, and scans on
 ```
 base/      FastAPI + PostgreSQL. API, migrations, tests. Also serves the web UI.
 scanner/   polls the shared PostgreSQL DB every minute, runs arp-scan (l2) / nmap ping sweep (routed) on due subnets, writes runs + sightings
+redos-gateway/  FastAPI receiver for redos-agent heartbeats and reports (PostgreSQL tables it creates itself)
+redos-agent/    Go agent for RedOS PCs (static linux/amd64 binary, systemd unit, env file config)
 webui/     Plain HTML/JS/CSS, no build step
 docs/      openapi.json + example run and claim payloads (M0)
 ```
@@ -44,6 +46,20 @@ Interactive API docs live at `/docs`.
 - Free IPs: no address record, not excluded, no sighting for N days (default 30), labelled "probably free".
 - Last seen: per address, and per device the most recent of its addresses.
 - Subnets may not overlap. IPv4 only.
+
+## RedOS presence (dev)
+
+`redos-gateway` listens on `gateway-dev.<DOMAIN>` (internal-only, no login prompt; agents authenticate with
+`Authorization: Bearer $AGENT_TOKEN`). `POST /heartbeat` keeps the last 3 timestamps per machine ID;
+`POST /report` logs a row only when the reported data changed. Tables are created by the gateway with
+`CREATE TABLE IF NOT EXISTS`.
+
+`redos-agent` reads `/etc/redos-agent/agent.env` (`GATEWAY_URL`, `AGENT_TOKEN`), sends a heartbeat every 30s
+and a report every 5m (plus on startup), and runs from `redos-agent/redos-agent.service`.
+Build a static binary with `make -C redos-agent build VERSION=0.1.0`.
+
+The RedOS page shows online status (heartbeat within 90s) joined by reported FQDN to
+`redos_devices.dns_name`, plus OS version, last heartbeat, agent version and note.
 
 ## Notes
 

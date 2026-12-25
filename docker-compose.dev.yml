@@ -42,6 +42,29 @@ services:
       - nfrastack.herald.record.type=A
       - nfrastack.herald.target=${LAN_IP:-192.168.0.121}
 
+  gateway:
+    image: slashipam-redos-gateway:dev
+    container_name: slashipam-dev-gateway
+    build: { context: ., dockerfile: redos-gateway/Dockerfile }
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:18082:8080"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      AGENT_TOKEN: ${AGENT_TOKEN:?set AGENT_TOKEN in .env}
+    networks: [proxy, dbnet]
+    labels:
+      - wud.watch=false
+      - traefik.enable=true
+      - traefik.http.routers.slashipam-dev-gateway.rule=Host(`gateway-dev.${DOMAIN}`)
+      - traefik.http.routers.slashipam-dev-gateway.entrypoints=websecure
+      - traefik.http.routers.slashipam-dev-gateway.middlewares=internal-only@file,secure-headers@file
+      - traefik.http.services.slashipam-dev-gateway.loadbalancer.server.port=8080
+      - nfrastack.herald.record.type=A
+      - nfrastack.herald.target=${LAN_IP:-192.168.0.121}
+
   scanner:
     image: slashipam-scanner:dev
     container_name: slashipam-dev-scanner

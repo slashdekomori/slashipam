@@ -359,12 +359,65 @@ def release(ip: str, c=DB):
     return Response(status_code=204)
 
 # ---------- redos ----------
+REDOS_ONLINE_WINDOW = timedelta(seconds=90)
+
+def table_exists(c, name):
+    return bool(c.execute("SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=%s",
+                          (name,)).fetchone())
+
+def norm_hostname(h):
+    return (h or "").strip().lower().rstrip(".")
+
 @app.get("/api/redos")
 def list_redos(c=DB):
-    if not c.execute("SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='redos_devices'").fetchone():
+    if not table_exists(c, "redos_devices"):
         return []
-    return [{"dns_name": r["dns_name"], "ip": r["ip"]}
-            for r in c.execute("SELECT dns_name, ip FROM redos_devices ORDER BY lower(dns_name)")]
+    devices = [dict(r) for r in c.execute("SELECT dns_name, ip FROM redos_devices ORDER BY lower(dns_name)")]
+
+    reports_by_host = {}
+    if table_exists(c, "redos_reports"):
+        for r in c.execute("SELECT DISTINCT ON (machine_id) * FROM redos_reports ORDER BY machine_id, id DESC"):
+            host = norm_hostname(r["hostname"])
+            if not host:
+                continue
+            prev = reports_by_host.get(host)
+            if prev is None or r["id"] > prev["id"]:
+                reports_by_host[host] = dict(r)
+
+    last_heartbeat = {}
+    if table_exists(c, "redos_heartbeats"):
+        for r in c.execute("SELECT machine_id, MAX(received_at) AS last_hb FROM redos_heartbeats GROUP BY machine_id"):
+            last_heartbeat[r["machine_id"]] = r["last_hb"]
+
+    machines_per_ip = {}
+    for rep in reports_by_host.values():
+        rip = (rep["ip"] or "").strip()
+        if rip:
+            machines_per_ip.setdefault(rip, set()).add(rep["machine_id"])
+
+    nowdt = now()
+    out = []
+    for d in devices:
+        rep = reports_by_host.get(norm_hostname(d["dns_name"]))
+        machine_id = rep["machine_id"] if rep else None
+        hb = last_heartbeat.get(machine_id) if machine_id else None
+        online = hb is not None and (nowdt - hb) <= REDOS_ONLINE_WINDOW
+        rip = (rep["ip"] or "").strip() if rep else ""
+        conflict = bool(rep and rip and len(machines_per_ip.get(rip, set())) > 1)
+        out.append({
+            "dns_name": d["dns_name"],
+            "ip": d["ip"],
+            "hostname": rep["hostname"] if rep else "",
+            "online": online,
+            "last_heartbeat": hb,
+            "os_version": rep["os_version"] if rep else "",
+            "agent_version": rep["agent_version"] if rep else "",
+            "note": rep["note"] if rep else "",
+            "machine_id": machine_id,
+            "ip_conflict": conflict,
+        })
+    out.sort(key=lambda r: (not r["online"], (r["dns_name"] or "").lower()))
+    return out
 
 # ---------- CSV ----------
 @app.get("/api/export/addresses.csv", response_class=PlainTextResponse)
