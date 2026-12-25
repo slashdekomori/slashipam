@@ -89,6 +89,17 @@
     mode: "0644"
   register: unit_changed
 
+- name: Point gateway hostname to the gateway IP in /etc/hosts
+  ansible.builtin.raw: >-
+    grep -qE '^[^#]*[[:space:]]{{ redos_agent_gateway_host }}([[:space:]]|$)' /etc/hosts
+    && echo present
+    || echo '{{ redos_agent_gateway_host_ip }} {{ redos_agent_gateway_host }}' >> /etc/hosts
+  register: hosts_entry
+  changed_when: "'present' not in hosts_entry.stdout"
+  when:
+    - (redos_agent_gateway_host | default('')) | length > 0
+    - (redos_agent_gateway_host_ip | default('')) | length > 0
+
 - name: Write agent config
   ansible.builtin.copy:
     content: |

@@ -237,8 +237,14 @@ func sendReport(client *http.Client, cfg Config) {
 	}
 }
 
+func newHTTPClient(timeout time.Duration) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil // the gateway is internal; never use HTTP(S)_PROXY
+	return &http.Client{Timeout: timeout, Transport: transport}
+}
+
 func run(cfg Config) {
-	client := &http.Client{Timeout: cfg.HTTPTimeout}
+	client := newHTTPClient(cfg.HTTPTimeout)
 	sendHeartbeat(client, cfg)
 	sendReport(client, cfg)
 	hb := time.NewTicker(cfg.Heartbeat)

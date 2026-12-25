@@ -82,6 +82,19 @@ func TestGatherReportAndHeartbeatPayload(t *testing.T) {
 	}
 }
 
+func TestHTTPClientIgnoresProxyEnv(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("NO_PROXY", "")
+	if err := postJSON(newHTTPClient(2*time.Second), srv.URL, "tok", map[string]string{"machine_id": "m"}); err != nil {
+		t.Fatalf("request should bypass proxy: %v", err)
+	}
+}
+
 func TestPostJSONSendsTokenAndBody(t *testing.T) {
 	var gotAuth, gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

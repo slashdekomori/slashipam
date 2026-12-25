@@ -4,3 +4,5 @@ redos_agent_unit: "{{ playbook_dir }}/../redos-agent/redos-agent.service"
 redos_agent_gateway_url: "{{ gateway_url | default(lookup('env', 'GATEWAY_URL'), true) }}"
 redos_agent_token: "{{ agent_token | default(lookup('env', 'AGENT_TOKEN'), true) }}"
 redos_agent_fallback_pass: false
+redos_agent_gateway_host: "{{ gateway_host | default('') }}"
+redos_agent_gateway_host_ip: "{{ gateway_host_ip | default('') }}"

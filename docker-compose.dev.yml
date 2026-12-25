@@ -49,8 +49,6 @@ services:
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
-    ports:
-      - "18082:8080"
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       AGENT_TOKEN: ${AGENT_TOKEN:?set AGENT_TOKEN in .env}
@@ -58,12 +56,15 @@ services:
     labels:
       - wud.watch=false
       - traefik.enable=true
-      - traefik.http.routers.slashipam-dev-gateway.rule=Host(`gateway-dev.${DOMAIN}`)
-      - traefik.http.routers.slashipam-dev-gateway.entrypoints=websecure
-      - traefik.http.routers.slashipam-dev-gateway.middlewares=local-and-private@file,secure-headers@file
+      - traefik.http.routers.slashipam-dev-gateway-local.rule=Host(`gateway-local.${DOMAIN}`)
+      - traefik.http.routers.slashipam-dev-gateway-local.entrypoints=websecure
+      - traefik.http.routers.slashipam-dev-gateway-local.middlewares=local-and-private@file,secure-headers@file
+      - traefik.http.routers.slashipam-dev-gateway-local.service=slashipam-dev-gateway
+      - traefik.http.routers.slashipam-dev-gateway-private.rule=Host(`gateway-private.${DOMAIN}`)
+      - traefik.http.routers.slashipam-dev-gateway-private.entrypoints=websecure
+      - traefik.http.routers.slashipam-dev-gateway-private.middlewares=local-and-private@file,secure-headers@file
+      - traefik.http.routers.slashipam-dev-gateway-private.service=slashipam-dev-gateway
       - traefik.http.services.slashipam-dev-gateway.loadbalancer.server.port=8080
-      - nfrastack.herald.record.type=A
-      - nfrastack.herald.target=${LAN_IP:-192.168.0.121}
 
   scanner:
     image: slashipam-scanner:dev
