@@ -49,7 +49,7 @@ Interactive API docs live at `/docs`.
 
 ## RedOS presence (dev)
 
-`redos-gateway` listens on `gateway-local.<DOMAIN>` and `gateway-private.<DOMAIN>` (local-and-private networks, no login prompt; agents authenticate with
+`redos-gateway` listens on `gateway-dev-local.<DOMAIN>` and `gateway-dev-private.<DOMAIN>` (local-and-private networks, no login prompt; agents authenticate with
 `Authorization: Bearer $AGENT_TOKEN`). `POST /heartbeat` keeps the last 3 timestamps per machine ID;
 `POST /report` logs a row only when the reported data changed. Tables are created by the gateway with
 `CREATE TABLE IF NOT EXISTS`.
@@ -67,8 +67,8 @@ then restarts the service; unreachable hosts are skipped):
 ```
 make -C redos-agent build VERSION=0.1.0
 ansible-playbook -i ansible/inventory/test.yml ansible/deploy-agent.yml \
-  -e gateway_url=https://gateway-private.hospital.dekomori.cc -e agent_token=<token> \
-  -e gateway_host=gateway-private.hospital.dekomori.cc -e gateway_host_ip=10.148.170.147
+  -e gateway_url=https://gateway-dev-private.hospital.dekomori.cc -e agent_token=<token> \
+  -e gateway_host=gateway-dev-private.hospital.dekomori.cc -e gateway_host_ip=10.148.170.147
 ```
 
 The dev gateway is served only over HTTPS: `gateway-local.hospital.dekomori.cc` -> `192.168.0.121` and `gateway-private.hospital.dekomori.cc` -> `10.148.170.147`. The agent ignores HTTP(S)_PROXY for the gateway, and on networks whose DNS does not resolve the public name pass `-e gateway_host=... -e gateway_host_ip=...` to add an `/etc/hosts` entry.

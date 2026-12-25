@@ -56,11 +56,11 @@ services:
     labels:
       - wud.watch=false
       - traefik.enable=true
-      - traefik.http.routers.slashipam-dev-gateway-local.rule=Host(`gateway-local.${DOMAIN}`)
+      - traefik.http.routers.slashipam-dev-gateway-local.rule=Host(`gateway-dev-local.${DOMAIN}`)
       - traefik.http.routers.slashipam-dev-gateway-local.entrypoints=websecure
       - traefik.http.routers.slashipam-dev-gateway-local.middlewares=local-and-private@file,secure-headers@file
       - traefik.http.routers.slashipam-dev-gateway-local.service=slashipam-dev-gateway
-      - traefik.http.routers.slashipam-dev-gateway-private.rule=Host(`gateway-private.${DOMAIN}`)
+      - traefik.http.routers.slashipam-dev-gateway-private.rule=Host(`gateway-dev-private.${DOMAIN}`)
       - traefik.http.routers.slashipam-dev-gateway-private.entrypoints=websecure
       - traefik.http.routers.slashipam-dev-gateway-private.middlewares=local-and-private@file,secure-headers@file
       - traefik.http.routers.slashipam-dev-gateway-private.service=slashipam-dev-gateway
