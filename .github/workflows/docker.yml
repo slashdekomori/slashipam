@@ -25,6 +25,10 @@ jobs:
             dockerfile: scanner/Dockerfile
           - name: redos-gateway
             dockerfile: redos-gateway/Dockerfile
+          - name: redos-pinger
+            dockerfile: redos-pinger/Dockerfile
+          - name: redos-controller
+            dockerfile: redos-controller/Dockerfile
     steps:
       - uses: actions/checkout@v4
 

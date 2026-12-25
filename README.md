@@ -56,16 +56,32 @@ Interactive API docs live at `/docs`.
 
 `redos-agent` reads `/etc/redos-agent/agent.env` (`GATEWAY_URL`, `AGENT_TOKEN`), sends a heartbeat every 30s
 and a report every 5m (plus on startup), and runs from `redos-agent/redos-agent.service`.
-Build a static binary with `make -C redos-agent build VERSION=0.1.0`.
+The agent version comes from `redos-agent/VERSION`; build a static binary with
+`make -C redos-agent build` (or override with `VERSION=...`). The note lives on the PC in
+`/etc/redos-agent/note.txt` and is preserved by deploy/update.
 
-The RedOS page shows online status (heartbeat within 90s) joined by reported FQDN to
-`redos_devices.dns_name`, plus OS version, last heartbeat, agent version and note.
+`redos-pinger` is a separate host-network container that pings every `redos_devices.ip` every
+`PING_INTERVAL_SECONDS` (default 60) and writes `redos_reachability(dns_name, ip, last_checked_at, last_ok_at)`.
+The RedOS page shows `alive` (agent heartbeat within 90s, green), `online` (ping succeeded within
+`REDOS_PING_TTL_SECONDS`, default 180s, amber) or `offline` (neither), joined by reported FQDN to
+`redos_devices.dns_name`. The table shows DNS name, IP, hostname, status and numeric OS version
+(`RED OS MUROM (7.3)` is shown as `7.3`); the search bar matches all fields, including OS version,
+agent version, note and machine ID. Clicking a row opens a read-only detail modal with all fields
+(last heartbeat, last reachable, agent version, note, machine ID, conflict warning).
+
+`redos-controller` is a separate host-network container that runs every `DEPLOY_INTERVAL_SECONDS`
+(default 3600): it loads `redos_devices`, pings each IP, skips unreachable PCs, and deploys the
+current agent via Ansible to pingable PCs that have no fresh heartbeat or report a different
+`agent_version` from `redos-agent/VERSION`. The dev compose service runs with `DEPLOY_DRY_RUN=true`
+so it only logs candidates; prod compose runs it for real. Container configuration lives in the
+compose `environment:` block; `.env` holds only secrets (`DATABASE_URL`/`SCANNER_DATABASE_URL`,
+`AGENT_TOKEN`, `REDOS_SSH_PASSWORD`).
 
 Deploy/update the agent with Ansible (idempotent; copies the binary only when its sha256 differs,
 then restarts the service; unreachable hosts are skipped):
 
 ```
-make -C redos-agent build VERSION=0.1.0
+make -C redos-agent build
 ansible-playbook -i ansible/inventory/test.yml ansible/deploy-agent.yml \
   -e gateway_url=https://gateway-dev-private.hospital.dekomori.cc -e agent_token=<token> \
   -e gateway_host=gateway-dev-private.hospital.dekomori.cc -e gateway_host_ip=10.148.170.147

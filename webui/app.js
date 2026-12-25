@@ -737,54 +737,105 @@ async function devicesView(id) {
 }
 
 /* ---------- redos ---------- */
+let redosQ = '';
+const redosRank = { alive: 0, online: 1, offline: 2 };
+const redosState = r => r.status === 'alive' || r.status === 'online' || r.status === 'offline'
+  ? r.status
+  : r.alive ? 'alive' : r.online ? 'online' : 'offline';
+const redosWhen = s => s ? `${ago(s)} · ${new Date(s).toLocaleString()}` : 'never';
+
+function redosStatusEl(r) {
+  const st = redosState(r);
+  if (st === 'alive') return h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Alive');
+  if (st === 'online') return h('span', { class: 'status' }, h('i', { class: 'dot wa' }), 'Online');
+  return h('span', { class: 'status muted' }, h('i', { class: 'dot mu' }), 'Offline');
+}
+
+function openRedosModal(r) {
+  const close = () => dlg.close();
+  const panel = h('div', { class: 'pn' },
+    h('h2', {}, r.dns_name || 'RedOS device'),
+    r.ip_conflict ? h('span', { class: 'wa-tx', style: 'font-size:13px' }, 'IP conflict detected for this address.') : null,
+    h('label', {}, 'DNS name', h('input', { value: r.dns_name || '', readonly: true })),
+    h('label', {}, 'IP', h('input', { value: r.ip || 'not resolved', readonly: true })),
+    h('label', {}, 'Hostname', h('input', { value: r.hostname || '', readonly: true })),
+    h('label', {}, 'Status', redosStatusEl(r)),
+    h('label', {}, 'OS version', h('input', { value: r.os_version || '', readonly: true })),
+    h('label', {}, 'Agent version', h('input', { value: r.agent_version || '', readonly: true })),
+    h('label', {}, 'Machine ID', h('input', { value: r.machine_id || '', readonly: true })),
+    h('label', {}, 'Last heartbeat', h('input', { value: redosWhen(r.last_heartbeat), readonly: true })),
+    h('label', {}, 'Last reachable', h('input', { value: redosWhen(r.last_reachable), readonly: true })),
+    h('label', {}, 'Note', h('textarea', { rows: 4, readonly: true }, r.note || '')),
+    h('div', { class: 'pn-actions' },
+      h('button', { class: 'btn2', type: 'button', onclick: close }, 'Close')));
+  const dlg = openModal(panel);
+}
+
 async function redosView() {
   const list = await api('/redos');
-  const onlineCount = list.filter(r => r.online).length;
-  const base = list.slice().sort((a, b) =>
-    (Number(b.online) - Number(a.online)) || (a.dns_name || '').localeCompare(b.dns_name || ''));
-  const ordered = sortRows('redos', base, {
-    name: r => (r.dns_name || '').toLowerCase(),
-    ip: r => r.ip ? ipKey(r.ip) : null,
-    hostname: r => (r.hostname || '').toLowerCase() || null,
-    status: r => r.online ? 0 : 1,
-    os: r => r.os_version || null,
-    seen: r => r.last_heartbeat || null,
-    agent: r => r.agent_version || null,
-    note: r => r.note || null,
+  const sub = h('p', { class: 'page-sub' });
+  const listBox = h('div', { class: 'list-col' });
+
+  const renderList = () => {
+    const q = redosQ.trim().toLowerCase();
+    const filtered = !q ? list : list.filter(r =>
+      [r.dns_name, r.ip, r.hostname, redosState(r), r.os_version, r.agent_version, r.note, r.machine_id]
+        .some(v => String(v ?? '').toLowerCase().includes(q)));
+    const alive = filtered.filter(r => redosState(r) === 'alive').length;
+    const online = filtered.filter(r => redosState(r) === 'online').length;
+    const count = q ? `${filtered.length} of ${list.length}` : `${filtered.length}`;
+    sub.textContent = `${count} PC${filtered.length === 1 && !q ? '' : 's'}${q ? ' matching' : ''} · ${alive} alive · ${online} online`;
+
+    const base = filtered.slice().sort((a, b) =>
+      (redosRank[redosState(a)] - redosRank[redosState(b)]) || (a.dns_name || '').localeCompare(b.dns_name || ''));
+    const ordered = sortRows('redos', base, {
+      name: r => (r.dns_name || '').toLowerCase(),
+      ip: r => r.ip ? ipKey(r.ip) : null,
+      hostname: r => (r.hostname || '').toLowerCase() || null,
+      status: r => redosRank[redosState(r)],
+      os: r => r.os_version || null,
+    });
+    const rows = ordered.map(r => [
+      h('td', {}, r.dns_name),
+      h('td', {},
+        h('span', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
+        r.ip_conflict ? h('div', { class: 'sub-line wa-tx' }, 'IP conflict') : null),
+      h('td', { class: r.hostname ? '' : 'mu' }, r.hostname || '—'),
+      h('td', {}, redosStatusEl(r)),
+      h('td', { class: r.os_version ? '' : 'mu' }, r.os_version || '—'),
+    ]);
+    const headers = [
+      sortHeader('redos', 'name', 'DNS name', '26%'),
+      sortHeader('redos', 'ip', 'IP', '20%'),
+      sortHeader('redos', 'hostname', 'Hostname', '24%'),
+      sortHeader('redos', 'status', 'Status', '14%'),
+      sortHeader('redos', 'os', 'OS version', '16%'),
+    ];
+    const body = ordered.length
+      ? table(headers, rows, { onRow: i => openRedosModal(ordered[i]) })
+      : list.length
+        ? h('div', { class: 'empty' }, h('strong', {}, 'No devices match'), 'Try a different name, IP, OS version, agent, or note.')
+        : h('div', { class: 'empty' }, h('strong', {}, 'No RedOS devices yet'), 'The list is filled by the RedADM export.');
+    listBox.replaceChildren(body);
+  };
+
+  const search = h('input', { class: 'inp search', type: 'search', placeholder: 'Search name, IP, OS, agent, or note', 'aria-label': 'Search', value: redosQ });
+  search.addEventListener('input', () => {
+    redosQ = search.value;
+    renderList();
   });
-  const rows = ordered.map(r => [
-    h('td', {}, r.dns_name),
-    h('td', {},
-      h('span', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
-      r.ip_conflict ? h('div', { class: 'sub-line wa-tx' }, 'IP conflict') : null),
-    h('td', { class: r.hostname ? '' : 'mu' }, r.hostname || '—'),
-    h('td', {}, r.online
-      ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Online')
-      : h('span', { class: 'status muted' }, h('i', { class: 'dot mu' }), 'Offline')),
-    h('td', { class: r.os_version ? '' : 'mu' }, r.os_version || '—'),
-    h('td', {}, h('span', { class: 'scan-time' }, r.last_heartbeat ? ago(r.last_heartbeat) : 'never')),
-    h('td', { class: r.agent_version ? 'mono' : 'mu' }, r.agent_version || '—'),
-    h('td', { class: 'notes-cell' }, r.note || ''),
-  ]);
-  const headers = [
-    sortHeader('redos', 'name', 'DNS name', '18%'),
-    sortHeader('redos', 'ip', 'IP', '11%'),
-    sortHeader('redos', 'hostname', 'Hostname', '17%'),
-    sortHeader('redos', 'status', 'Status', '9%'),
-    sortHeader('redos', 'os', 'OS version', '11%'),
-    sortHeader('redos', 'seen', 'Last heartbeat', '10%'),
-    sortHeader('redos', 'agent', 'Agent', '8%'),
-    sortHeader('redos', 'note', 'Note', '16%'),
-  ];
-  const body = list.length
-    ? table(headers, rows)
-    : h('div', { class: 'empty' }, h('strong', {}, 'No RedOS devices yet'), 'The list is filled by the RedADM export.');
-  render(
-    h('div', { class: 'page-head' },
-      h('div', {},
-        h('h1', {}, 'RedOS'),
-        h('p', { class: 'page-sub' }, `${list.length} PC${list.length === 1 ? '' : 's'} · ${onlineCount} online`))),
-    body);
+
+  const head = h('div', { class: 'page-head' },
+    h('div', {},
+      h('h1', {}, 'RedOS'),
+      sub),
+    h('div', { class: 'page-actions' },
+      h('div', { class: 'search-wrap' },
+        h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('circle', { cx: '11', cy: '11', r: '7' }), h('path', { d: 'm20 20-3.5-3.5' })),
+        search)));
+
+  render(head, listBox);
+  renderList();
 }
 
 /* ---------- router ---------- */

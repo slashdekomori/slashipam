@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install -r base/requirements.txt -r scanner/requirements.txt -r redos-gateway/requirements.txt pytest httpx
+      - run: pip install -r base/requirements.txt -r scanner/requirements.txt -r redos-gateway/requirements.txt -r redos-pinger/requirements.txt -r redos-controller/requirements.txt pytest httpx
 
       - name: Base tests
         working-directory: base
@@ -44,6 +44,14 @@ jobs:
 
       - name: Gateway tests
         working-directory: redos-gateway
+        run: pytest
+
+      - name: Pinger tests
+        working-directory: redos-pinger
+        run: pytest
+
+      - name: Controller tests
+        working-directory: redos-controller
         run: pytest
 
       - uses: actions/setup-go@v5

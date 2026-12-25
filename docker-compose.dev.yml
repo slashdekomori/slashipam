@@ -31,6 +31,7 @@ services:
       - "127.0.0.1:18081:8080"
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      REDOS_PING_TTL_SECONDS: "180"
     networks: [proxy, dbnet]
     labels:
       - wud.watch=false
@@ -80,6 +81,48 @@ services:
     environment:
       DATABASE_URL: ${SCANNER_DATABASE_URL:?set SCANNER_DATABASE_URL in .env}
       SCAN_TICK_SECONDS: ${SCAN_TICK_SECONDS:-60}
+
+  redos-pinger:
+    image: slashipam-redos-pinger:dev
+    container_name: slashipam-dev-redos-pinger
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    build: { context: ., dockerfile: redos-pinger/Dockerfile }
+    labels:
+      - wud.watch=false
+    network_mode: host
+    cap_add: [NET_RAW]
+    environment:
+      DATABASE_URL: ${SCANNER_DATABASE_URL:?set SCANNER_DATABASE_URL in .env}
+      PING_INTERVAL_SECONDS: "60"
+      PING_TIMEOUT_SECONDS: "1"
+      PING_CONCURRENCY: "64"
+
+  redos-controller:
+    image: slashipam-redos-controller:dev
+    container_name: slashipam-dev-redos-controller
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    build: { context: ., dockerfile: redos-controller/Dockerfile }
+    labels:
+      - wud.watch=false
+    network_mode: host
+    cap_add: [NET_RAW]
+    environment:
+      DATABASE_URL: ${SCANNER_DATABASE_URL:?set SCANNER_DATABASE_URL in .env}
+      AGENT_TOKEN: ${AGENT_TOKEN:?set AGENT_TOKEN in .env}
+      REDOS_SSH_USER: "root"
+      REDOS_SSH_PASSWORD: ${REDOS_SSH_PASSWORD:?set REDOS_SSH_PASSWORD in .env}
+      GATEWAY_URL: "https://gateway-dev-private.hospital.dekomori.cc"
+      GATEWAY_HOST: "gateway-dev-private.hospital.dekomori.cc"
+      GATEWAY_HOST_IP: "10.148.170.147"
+      DEPLOY_INTERVAL_SECONDS: "3600"
+      DEPLOY_ON_START: "true"
+      DEPLOY_DRY_RUN: "true"
+      PING_TIMEOUT_SECONDS: "1"
+      DEPLOY_FORKS: "20"
 
 networks:
   proxy:

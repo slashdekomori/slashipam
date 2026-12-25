@@ -46,7 +46,11 @@ def test_redos_lists_devices_without_guid(api):
         ("pc-01.hospital.lan", None),
         ("pc-02.hospital.lan", "192.168.1.12"),
     ]
-    assert all(x["online"] is False and x["hostname"] == "" and x["last_heartbeat"] is None for x in rows)
+    assert all(
+        x["online"] is False and x["alive"] is False and x["status"] == "offline"
+        and x["hostname"] == "" and x["last_heartbeat"] is None and x["last_reachable"] is None
+        for x in rows
+    )
 
 
 REDOS_EXTRA_SCHEMA = """
@@ -70,7 +74,17 @@ CREATE TABLE IF NOT EXISTS redos_reports(
 """
 
 
-def seed_redos(devices, reports, heartbeats):
+REDOS_REACHABILITY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS redos_reachability(
+  dns_name TEXT PRIMARY KEY,
+  ip TEXT NOT NULL DEFAULT '',
+  last_checked_at TIMESTAMPTZ NOT NULL,
+  last_ok_at TIMESTAMPTZ
+);
+"""
+
+
+def seed_redos(devices, reports, heartbeats, reachability=None):
     from app import db
     c = db.connect()
     with c.transaction():
@@ -85,10 +99,16 @@ def seed_redos(devices, reports, heartbeats):
                        r.get("os_version", ""), r.get("agent_version", ""), r.get("note", "")))
         for m, ts in heartbeats:
             c.execute("INSERT INTO redos_heartbeats(machine_id,source_ip,received_at) VALUES(%s,%s,%s)", (m, "", ts))
+        if reachability is not None:
+            c.execute(REDOS_REACHABILITY_SCHEMA)
+            for r in reachability:
+                c.execute("""INSERT INTO redos_reachability(dns_name,ip,last_checked_at,last_ok_at)
+                    VALUES(%s,%s,%s,%s)""",
+                          (r["dns_name"], r.get("ip", ""), r["last_checked_at"], r.get("last_ok_at")))
     c.close()
 
 
-def test_redos_join_online_status_and_latest_report(api):
+def test_redos_join_alive_status_and_latest_report(api):
     nowdt = datetime.now(timezone.utc)
     seed_redos(
         [("g1", "pc1.lan", "10.0.0.1"), ("g2", "pc2.lan", "10.0.0.2"), ("g3", "pc3.lan", None)],
@@ -105,10 +125,121 @@ def test_redos_join_online_status_and_latest_report(api):
     rows = api.get("/api/redos").json()
     assert [r["dns_name"] for r in rows] == ["pc1.lan", "pc2.lan", "pc3.lan"]
     p1, p2, p3 = rows
-    assert p1["online"] is True and p1["os_version"] == "RedOS 8.0" and p1["note"] == "new"
+    assert p1["alive"] is True and p1["online"] is False and p1["status"] == "alive"
+    assert p1["os_version"] == "8.0" and p1["note"] == "new"
     assert p1["last_heartbeat"] is not None and p1["machine_id"] == "m1"
-    assert p2["online"] is False and p2["hostname"] == "pc2.lan" and p2["last_heartbeat"] is not None
-    assert p3["online"] is False and p3["hostname"] == "" and p3["last_heartbeat"] is None
+    assert p2["alive"] is False and p2["online"] is False and p2["status"] == "offline"
+    assert p2["hostname"] == "pc2.lan" and p2["last_heartbeat"] is not None
+    assert p3["alive"] is False and p3["online"] is False and p3["status"] == "offline"
+    assert p3["hostname"] == "" and p3["last_heartbeat"] is None
+
+
+def test_redos_online_from_ping_and_last_reachable(api):
+    nowdt = datetime.now(timezone.utc)
+    ok_at = nowdt - timedelta(seconds=30)
+    seed_redos(
+        [("g1", "pc1.lan", "10.0.0.1"), ("g2", "pc2.lan", "10.0.0.2")],
+        [],
+        [],
+        reachability=[
+            {"dns_name": "pc1.lan", "last_checked_at": nowdt, "last_ok_at": ok_at},
+            {"dns_name": "pc2.lan", "last_checked_at": nowdt, "last_ok_at": None},
+        ],
+    )
+    rows = api.get("/api/redos").json()
+    assert [r["dns_name"] for r in rows] == ["pc1.lan", "pc2.lan"]
+    p1, p2 = rows
+    assert p1["alive"] is False and p1["online"] is True and p1["status"] == "online"
+    assert datetime.fromisoformat(p1["last_reachable"]) == ok_at
+    assert p2["alive"] is False and p2["online"] is False and p2["status"] == "offline"
+    assert p2["last_reachable"] is None
+
+
+def test_redos_alive_takes_priority_over_ping(api):
+    nowdt = datetime.now(timezone.utc)
+    seed_redos(
+        [("g1", "pc1.lan", "10.0.0.1")],
+        [{"machine_id": "m1", "received_at": nowdt, "hostname": "pc1.lan", "ip": "10.0.0.1"}],
+        [("m1", nowdt - timedelta(seconds=10))],
+        reachability=[{"dns_name": "pc1.lan", "last_checked_at": nowdt, "last_ok_at": nowdt - timedelta(seconds=10)}],
+    )
+    p1 = api.get("/api/redos").json()[0]
+    assert p1["alive"] is True and p1["online"] is True and p1["status"] == "alive"
+
+
+def test_redos_stale_ping_outside_ttl(api, monkeypatch):
+    nowdt = datetime.now(timezone.utc)
+    seed_redos(
+        [("g1", "pc1.lan", "10.0.0.1"), ("g2", "pc2.lan", "10.0.0.2")],
+        [],
+        [],
+        reachability=[
+            {"dns_name": "pc1.lan", "last_checked_at": nowdt, "last_ok_at": nowdt - timedelta(seconds=100)},
+            {"dns_name": "pc2.lan", "last_checked_at": nowdt, "last_ok_at": nowdt - timedelta(seconds=200)},
+        ],
+    )
+    # Default TTL 180s: 100s is fresh, 200s is stale.
+    by_name = {r["dns_name"]: r for r in api.get("/api/redos").json()}
+    assert by_name["pc1.lan"]["online"] is True and by_name["pc1.lan"]["status"] == "online"
+    assert by_name["pc2.lan"]["online"] is False and by_name["pc2.lan"]["status"] == "offline"
+    assert by_name["pc2.lan"]["last_reachable"] is not None  # stale value preserved
+    # Custom TTL makes the 100s ping stale too.
+    monkeypatch.setenv("REDOS_PING_TTL_SECONDS", "60")
+    by_name = {r["dns_name"]: r for r in api.get("/api/redos").json()}
+    assert by_name["pc1.lan"]["online"] is False and by_name["pc1.lan"]["status"] == "offline"
+
+
+def test_redos_status_ordering_alive_online_offline(api):
+    nowdt = datetime.now(timezone.utc)
+    seed_redos(
+        [("g1", "z-offline.lan", "10.0.0.4"), ("g2", "b-online.lan", "10.0.0.2"),
+         ("g3", "a-offline.lan", "10.0.0.1"), ("g4", "y-alive.lan", "10.0.0.3")],
+        [
+            {"machine_id": "m1", "received_at": nowdt, "hostname": "y-alive.lan", "ip": "10.0.0.3"},
+            {"machine_id": "m2", "received_at": nowdt, "hostname": "b-online.lan", "ip": "10.0.0.2"},
+        ],
+        [("m1", nowdt - timedelta(seconds=10))],
+        reachability=[
+            {"dns_name": "b-online.lan", "last_checked_at": nowdt, "last_ok_at": nowdt - timedelta(seconds=30)},
+            {"dns_name": "a-offline.lan", "last_checked_at": nowdt, "last_ok_at": None},
+            {"dns_name": "z-offline.lan", "last_checked_at": nowdt, "last_ok_at": None},
+        ],
+    )
+    rows = api.get("/api/redos").json()
+    assert [r["dns_name"] for r in rows] == [
+        "y-alive.lan", "b-online.lan", "a-offline.lan", "z-offline.lan"
+    ]
+    assert [r["status"] for r in rows] == ["alive", "online", "offline", "offline"]
+
+
+def test_redos_os_version_normalized(api):
+    nowdt = datetime.now(timezone.utc)
+    seed_redos(
+        [("g1", "pc1.lan", "10.0.0.1"), ("g2", "pc2.lan", "10.0.0.2"), ("g3", "pc3.lan", "10.0.0.3")],
+        [
+            {"machine_id": "m1", "received_at": nowdt, "hostname": "pc1.lan",
+             "os_version": "RED OS MUROM (7.3)"},
+            {"machine_id": "m2", "received_at": nowdt, "hostname": "pc2.lan",
+             "os_version": "7.3.1 release"},
+            {"machine_id": "m3", "received_at": nowdt, "hostname": "pc3.lan",
+             "os_version": "unknown"},
+        ],
+        [],
+    )
+    by_name = {r["dns_name"]: r for r in api.get("/api/redos").json()}
+    assert by_name["pc1.lan"]["os_version"] == "7.3"
+    assert by_name["pc2.lan"]["os_version"] == "7.3.1"
+    assert by_name["pc3.lan"]["os_version"] == "unknown"
+
+
+def test_redos_search_is_frontend_only(api):
+    seed_redos(
+        [("g1", "pc1.lan", "10.0.0.1"), ("g2", "pc2.lan", "10.0.0.2")],
+        [],
+        [],
+    )
+    rows = api.get("/api/redos", params={"q": "pc1"}).json()
+    assert [r["dns_name"] for r in rows] == ["pc1.lan", "pc2.lan"]
 
 
 def test_redos_flags_shared_reported_ip(api):

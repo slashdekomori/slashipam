@@ -1,4 +1,4 @@
-import csv, io, ipaddress, json, os
+import csv, io, ipaddress, json, os, re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -359,7 +359,8 @@ def release(ip: str, c=DB):
     return Response(status_code=204)
 
 # ---------- redos ----------
-REDOS_ONLINE_WINDOW = timedelta(seconds=90)
+REDOS_ALIVE_WINDOW = timedelta(seconds=90)
+REDOS_PING_TTL_DEFAULT = 180
 
 def table_exists(c, name):
     return bool(c.execute("SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=%s",
@@ -367,6 +368,17 @@ def table_exists(c, name):
 
 def norm_hostname(h):
     return (h or "").strip().lower().rstrip(".")
+
+def redos_ping_ttl():
+    try:
+        return max(0, int(os.environ.get("REDOS_PING_TTL_SECONDS", REDOS_PING_TTL_DEFAULT)))
+    except (TypeError, ValueError):
+        return REDOS_PING_TTL_DEFAULT
+
+def norm_os_version(v):
+    v = v or ""
+    m = re.search(r"\d+(?:\.\d+)*", v)
+    return m.group(0) if m else v
 
 @app.get("/api/redos")
 def list_redos(c=DB):
@@ -389,6 +401,11 @@ def list_redos(c=DB):
         for r in c.execute("SELECT machine_id, MAX(received_at) AS last_hb FROM redos_heartbeats GROUP BY machine_id"):
             last_heartbeat[r["machine_id"]] = r["last_hb"]
 
+    reachability = {}
+    if table_exists(c, "redos_reachability"):
+        for r in c.execute("SELECT dns_name, last_checked_at, last_ok_at FROM redos_reachability"):
+            reachability[r["dns_name"]] = dict(r)
+
     machines_per_ip = {}
     for rep in reports_by_host.values():
         rip = (rep["ip"] or "").strip()
@@ -396,27 +413,36 @@ def list_redos(c=DB):
             machines_per_ip.setdefault(rip, set()).add(rep["machine_id"])
 
     nowdt = now()
+    ping_ttl = timedelta(seconds=redos_ping_ttl())
+    rank = {"alive": 0, "online": 1, "offline": 2}
     out = []
     for d in devices:
         rep = reports_by_host.get(norm_hostname(d["dns_name"]))
         machine_id = rep["machine_id"] if rep else None
         hb = last_heartbeat.get(machine_id) if machine_id else None
-        online = hb is not None and (nowdt - hb) <= REDOS_ONLINE_WINDOW
+        alive = hb is not None and (nowdt - hb) <= REDOS_ALIVE_WINDOW
+        reach = reachability.get(d["dns_name"])
+        last_reachable = reach["last_ok_at"] if reach else None
+        reachable = last_reachable is not None and (nowdt - last_reachable) <= ping_ttl
+        status = "alive" if alive else ("online" if reachable else "offline")
         rip = (rep["ip"] or "").strip() if rep else ""
         conflict = bool(rep and rip and len(machines_per_ip.get(rip, set())) > 1)
         out.append({
             "dns_name": d["dns_name"],
             "ip": d["ip"],
             "hostname": rep["hostname"] if rep else "",
-            "online": online,
+            "alive": alive,
+            "online": reachable,
+            "status": status,
             "last_heartbeat": hb,
-            "os_version": rep["os_version"] if rep else "",
+            "last_reachable": last_reachable,
+            "os_version": norm_os_version(rep["os_version"]) if rep else "",
             "agent_version": rep["agent_version"] if rep else "",
             "note": rep["note"] if rep else "",
             "machine_id": machine_id,
             "ip_conflict": conflict,
         })
-    out.sort(key=lambda r: (not r["online"], (r["dns_name"] or "").lower()))
+    out.sort(key=lambda r: (rank[r["status"]], (r["dns_name"] or "").lower()))
     return out
 
 # ---------- CSV ----------

@@ -1,4 +1,5 @@
-VERSION ?= dev
+VERSION_FILE := $(dir $(lastword $(MAKEFILE_LIST)))VERSION
+VERSION ?= $(strip $(shell cat $(VERSION_FILE) 2>/dev/null || echo dev))
 
 .PHONY: build test
 build:
