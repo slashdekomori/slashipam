@@ -129,3 +129,32 @@ def test_parse_deploy_only():
     assert controller.parse_deploy_only("PC1.lan, pc2.lan.") == frozenset(
         {"pc1.lan", "pc2.lan"}
     )
+
+
+def test_parse_deploy_exclude():
+    assert controller.parse_deploy_exclude(None) == ()
+    assert controller.parse_deploy_exclude("  ") == ()
+    assert controller.parse_deploy_exclude("10.210.10.*, 10.150.170.0/24 pc.bad.lan") == (
+        "10.210.10.*", "10.150.170.0/24", "pc.bad.lan"
+    )
+
+
+def test_is_excluded_matches_wildcards_cidr_exact_and_hostnames():
+    patterns = ("10.210.10.*", "10.150.170.0/24", "pc-special.lan")
+    assert controller.is_excluded({"dns_name": "a.lan", "ip": "10.210.10.170"}, patterns)
+    assert controller.is_excluded({"dns_name": "b.lan", "ip": "10.150.170.12"}, patterns)
+    assert controller.is_excluded({"dns_name": "PC-SPECIAL.LAN.", "ip": "10.0.0.9"}, patterns)
+    assert not controller.is_excluded({"dns_name": "c.lan", "ip": "10.148.170.12"}, patterns)
+    assert not controller.is_excluded({"dns_name": "10.150.171.1", "ip": ""}, patterns)
+
+
+def test_load_config_reads_deploy_exclude():
+    env = {
+        "DATABASE_URL": "postgresql://x/y",
+        "GATEWAY_URL": "https://gw",
+        "AGENT_TOKEN": "tok",
+        "REDOS_SSH_PASSWORD": "pw",
+        "DEPLOY_EXCLUDE": "10.210.10.*,10.150.170.*",
+    }
+    cfg = controller.load_config(env)
+    assert cfg.deploy_exclude == ("10.210.10.*", "10.150.170.*")

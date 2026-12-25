@@ -8,6 +8,8 @@ a different agent version than redos-agent/VERSION.
 """
 from __future__ import annotations
 
+import fnmatch
+import ipaddress
 import json
 import logging
 import math
@@ -42,6 +44,7 @@ class Config:
     deploy_on_start: bool = True
     deploy_dry_run: bool = False
     deploy_only: frozenset[str] | None = None
+    deploy_exclude: tuple[str, ...] = ()
     ping_timeout_seconds: float = 1.0
     deploy_forks: int = 20
 
@@ -106,6 +109,39 @@ def parse_deploy_only(value: str | None) -> frozenset[str] | None:
     return frozenset(names) if names else None
 
 
+def parse_deploy_exclude(value: str | None) -> tuple[str, ...]:
+    if value is None or value.strip() == "":
+        return ()
+    return tuple(part for part in value.replace(",", " ").split() if part)
+
+
+def _matches_pattern(value: str, pattern: str) -> bool:
+    if not value or not pattern:
+        return False
+    if "/" in pattern:
+        try:
+            network = ipaddress.IPv4Network(pattern, strict=False)
+        except ValueError:
+            return False
+        try:
+            return ipaddress.IPv4Address(value) in network
+        except ValueError:
+            return False
+    if any(ch in pattern for ch in "*?["):
+        return fnmatch.fnmatchcase(value.lower(), pattern.lower())
+    return value.lower() == pattern.lower()
+
+
+def is_excluded(device: Mapping[str, Any], patterns: Iterable[str]) -> bool:
+    ip = (device.get("ip") or "").strip()
+    dns_name = normalize_hostname(device.get("dns_name"))
+    for raw in patterns:
+        pattern = raw.strip()
+        if pattern and (_matches_pattern(ip, pattern) or _matches_pattern(dns_name, pattern)):
+            return True
+    return False
+
+
 def load_config(env: Mapping[str, str] | None = None) -> Config:
     env = os.environ if env is None else env
 
@@ -140,6 +176,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
             env.get("DEPLOY_DRY_RUN"), False, "DEPLOY_DRY_RUN"
         ),
         deploy_only=parse_deploy_only(env.get("DEPLOY_ONLY")),
+        deploy_exclude=parse_deploy_exclude(env.get("DEPLOY_EXCLUDE")),
         ping_timeout_seconds=_parse_float(
             env.get("PING_TIMEOUT_SECONDS"), 1.0, "PING_TIMEOUT_SECONDS"
         ),
@@ -419,13 +456,20 @@ def run_cycle(
         reports = load_reports(conn)
         heartbeats = load_heartbeats(conn)
 
-    selected = devices
+    candidates_for_deploy = devices
     if cfg.deploy_only is not None:
-        selected = [
+        candidates_for_deploy = [
             d
             for d in devices
             if normalize_hostname(d.get("dns_name")) in cfg.deploy_only
         ]
+    selected = []
+    excluded_count = 0
+    for d in candidates_for_deploy:
+        if is_excluded(d, cfg.deploy_exclude):
+            excluded_count += 1
+        else:
+            selected.append(d)
 
     pingable = ping_devices(selected, cfg.ping_timeout_seconds)
     pingable_count = sum(1 for value in pingable.values() if value)
@@ -437,6 +481,7 @@ def run_cycle(
     summary = {
         "devices": len(devices),
         "selected": len(selected),
+        "excluded": excluded_count,
         "pingable": pingable_count,
         "not_pingable": len(selected) - pingable_count,
         "up_to_date": up_to_date_count,
@@ -464,7 +509,7 @@ def run_cycle(
 
     log.info(
         "cycle summary: devices=%(devices)d selected=%(selected)d "
-        "pingable=%(pingable)d not_pingable=%(not_pingable)d "
+        "excluded=%(excluded)d pingable=%(pingable)d not_pingable=%(not_pingable)d "
         "up_to_date=%(up_to_date)d candidates=%(candidates)d "
         "dry_run=%(dry_run)s result=%(result)s" % summary
     )
@@ -485,13 +530,14 @@ def main() -> int:
 
     log.info(
         "starting: interval=%ss on_start=%s dry_run=%s forks=%d "
-        "desired_version=%s deploy_only=%s",
+        "desired_version=%s deploy_only=%s deploy_exclude=%s",
         cfg.deploy_interval_seconds,
         cfg.deploy_on_start,
         cfg.deploy_dry_run,
         cfg.deploy_forks,
         desired_version,
         ",".join(sorted(cfg.deploy_only)) if cfg.deploy_only else "all",
+        ",".join(cfg.deploy_exclude) if cfg.deploy_exclude else "none",
     )
 
     first_iteration = True

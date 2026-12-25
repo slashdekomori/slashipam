@@ -72,7 +72,9 @@ agent version, note and machine ID. Clicking a row opens a read-only detail moda
 `redos-controller` is a separate host-network container that runs every `DEPLOY_INTERVAL_SECONDS`
 (default 3600): it loads `redos_devices`, pings each IP, skips unreachable PCs, and deploys the
 current agent via Ansible to pingable PCs that have no fresh heartbeat or report a different
-`agent_version` from `redos-agent/VERSION`. The dev compose service runs with `DEPLOY_DRY_RUN=true`
+`agent_version` from `redos-agent/VERSION`. `DEPLOY_EXCLUDE` (comma-separated IPv4, CIDR, wildcard
+like `10.210.10.*`, or hostname pattern) keeps matching PCs out of auto-deploy while the pinger
+continues to show them as online/offline. The dev compose service runs with `DEPLOY_DRY_RUN=true`
 so it only logs candidates; prod compose runs it for real. Container configuration lives in the
 compose `environment:` block; `.env` holds only secrets (`DATABASE_URL`/`SCANNER_DATABASE_URL`,
 `AGENT_TOKEN`, `REDOS_SSH_PASSWORD`).
