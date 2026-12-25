@@ -65,7 +65,11 @@ def load_rows():
             f"docker exec {shlex.quote(container)} psql -U {shlex.quote(user)} -d {shlex.quote(db)} "
             f"-t -A -F '|' -c {shlex.quote(sql)}"
         )
-        out = subprocess.check_output(["ssh", ssh_host, remote], text=True)
+        proc = subprocess.run(["ssh", ssh_host, remote], text=True, capture_output=True)
+        if proc.returncode != 0:
+            print(proc.stderr.strip(), file=sys.stderr)
+            raise SystemExit(proc.returncode)
+        out = proc.stdout
         rows = []
         for line in out.splitlines():
             if not line.strip():
