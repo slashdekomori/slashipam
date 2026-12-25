@@ -37,7 +37,7 @@ def load_hosts():
         ip = (row["ip"] or "").strip()
         hosts[name] = {
             "ansible_host": ip or name,
-            "ansible_user": os.environ.get("REDOS_ANSIBLE_USER", "root"),
+            "ansible_user": os.environ.get("REDOS_SSH_USER") or os.environ.get("REDOS_ANSIBLE_USER") or "root",
             "redos_ip": ip,
             "redos_dns_name": name,
         }

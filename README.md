@@ -71,17 +71,30 @@ ansible-playbook -i ansible/inventory/test.yml ansible/deploy-agent.yml \
   -e gateway_host=gateway-dev-private.hospital.dekomori.cc -e gateway_host_ip=10.148.170.147
 ```
 
-The dev gateway is served only over HTTPS: `gateway-local.hospital.dekomori.cc` -> `192.168.0.121` and `gateway-private.hospital.dekomori.cc` -> `10.148.170.147`. The agent ignores HTTP(S)_PROXY for the gateway, and on networks whose DNS does not resolve the public name pass `-e gateway_host=... -e gateway_host_ip=...` to add an `/etc/hosts` entry.
+Gateway names: dev `gateway-dev-local` / `gateway-dev-private`; prod `gateway-local` / `gateway-private` (`local` = `192.168.0.121`, `private` = `10.148.170.147`). All are HTTPS via Traefik `local-and-private`. The agent ignores HTTP(S)_PROXY for the gateway, and on networks whose DNS does not resolve the public name pass `-e gateway_host=... -e gateway_host_ip=...` to add an `/etc/hosts` entry.
 
 For all PCs, use the dynamic inventory built from `redos_devices` (needs `DATABASE_URL` and psycopg
 where ansible-playbook runs; host key is the DNS name, `ansible_host` is the IP or the DNS name when
-the IP is missing, SSH user defaults to `root`, override with `REDOS_ANSIBLE_USER`):
+the IP is missing, SSH user defaults to `root`, override with `REDOS_SSH_USER`):
 
 ```
 DATABASE_URL=postgresql://slashipam:...@127.0.0.1:15432/slashipam \
   ansible-playbook -i ansible/inventory.py ansible/deploy-agent.yml \
   -e gateway_url=... -e agent_token=...
 ```
+
+For password SSH, put credentials and gateway settings in the gitignored `.env`
+(`REDOS_SSH_USER`, `REDOS_SSH_PASSWORD`, `REDOS_GATEWAY_URL`, `REDOS_GATEWAY_HOST`,
+`REDOS_GATEWAY_HOST_IP`, `REDOS_AGENT_TOKEN`) and run through the wrapper (needs `sshpass`,
+e.g. `sudo pacman -S sshpass`):
+
+```
+ansible/deploy.sh --limit 68arm170.170.zdrav48.lo
+```
+
+Set `REDOS_INVENTORY` to point at a generated inventory file/script (default `ansible/inventory.py`,
+which needs `DATABASE_URL`). Password/username are passed to ansible-playbook as extra vars from a temporary
+0600 file, not via the inventory output.
 
 If a PC is unreachable on its IP, the playbook queues it for a second pass using `redos_dns_name`.
 
