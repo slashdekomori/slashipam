@@ -15,3 +15,4 @@ services:
       SCAN_TICK_SECONDS: ${SCAN_TICK_SECONDS:-60}
 volumes:
   ipam-data:
+    name: ${IPAM_VOLUME:-ipam-data}

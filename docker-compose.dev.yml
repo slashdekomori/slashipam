@@ -38,3 +38,4 @@ networks:
 
 volumes:
   ipam-data:
+    name: ${IPAM_VOLUME:-ipam-data}
