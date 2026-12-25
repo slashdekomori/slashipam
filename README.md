@@ -33,7 +33,13 @@ pip install -r base/requirements.txt -r scanner/requirements.txt pytest httpx
 docker run -d --name slashipam-test-pg -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:5432:5432 postgres:17-alpine
 TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres sh -c '(cd base && pytest) && (cd scanner && pytest)'
 python tools/export_openapi.py       # regenerates docs/openapi.json
-DATABASE_URL=postgresql://slashipam:pass@127.0.0.1:15432/slashipam uvicorn app.main:app --reload --app-dir base
+# local app: run migrations with the admin URL, then run uvicorn with the web role URL
+# (or just use docker compose up -d --build, where the migrate job does this automatically)
+MIGRATION_DATABASE_URL=postgresql://slashipam:pass@127.0.0.1:15432/slashipam \
+  WEB_DB_PASSWORD=... SCANNER_DB_PASSWORD=... GATEWAY_DB_PASSWORD=... \
+  PINGER_DB_PASSWORD=... CONTROLLER_DB_PASSWORD=... EXPORTER_DB_PASSWORD=... \
+  PYTHONPATH=base python -m app.migrate
+DATABASE_URL=postgresql://slashipam_web:...@127.0.0.1:15432/slashipam uvicorn app.main:app --reload --app-dir base
 ```
 Interactive API docs live at `/docs`.
 
