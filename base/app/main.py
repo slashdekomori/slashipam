@@ -15,7 +15,6 @@ from . import db
 
 @asynccontextmanager
 async def lifespan(_):
-    db.migrate()
     yield
 
 

@@ -6,7 +6,7 @@ A human-info IPAM: people name devices, a device can hold many IPs, and scans on
 ```
 base/      FastAPI + PostgreSQL. API, migrations, tests. Also serves the web UI.
 scanner/   polls the shared PostgreSQL DB every minute, runs arp-scan (l2) / nmap ping sweep (routed) on due subnets, writes runs + sightings
-redos-gateway/  FastAPI receiver for redos-agent heartbeats and reports (PostgreSQL tables it creates itself)
+redos-gateway/  FastAPI receiver for redos-agent heartbeats and reports
 redos-agent/    Go agent for RedOS PCs (static linux/amd64 binary, systemd unit, env file config)
 webui/     Plain HTML/JS/CSS, no build step
 docs/      openapi.json + example run and claim payloads (M0)
@@ -15,11 +15,11 @@ docs/      openapi.json + example run and claim payloads (M0)
 ## Run (M4)
 
 ```
-cp .env.example .env           # set POSTGRES_PASSWORD and the two DATABASE_URLs to match
+cp .env.example .env           # set POSTGRES_PASSWORD and the per-service DB role passwords
 docker compose up -d --build
 ```
 Open http://localhost:8080, add a subnet (with its interface for l2; scan interval defaults to every 5 min),
-then use **Unclaimed -> Claim**. Base and scanner talk to the same Postgres `db` service and never call each other:
+then use **Unclaimed -> Claim**. The one-shot `migrate` service owns the schema (`base/migrations`) and provisions one DB role per service (web, scanner, gateway, pinger, controller, exporter) with only the table privileges it needs. Base and scanner talk to the same Postgres `db` service and never call each other:
 the scanner checks the DB every minute and scans a subnet when its interval has elapsed, so either service can be down independently.
 Postgres is published only on 127.0.0.1 (`POSTGRES_PORT`, default 15432) so the host-networked scanner can reach it.
 The scanner uses host networking and NET_RAW so arp-scan can see the real LAN (Linux hosts).
@@ -78,8 +78,9 @@ current agent via Ansible to pingable PCs that have no fresh heartbeat or report
 like `10.210.10.*`, or hostname pattern) keeps matching PCs out of auto-deploy while the pinger
 continues to show them as online/offline. The dev compose service runs with `DEPLOY_DRY_RUN=true`
 so it only logs candidates; prod compose runs it for real. Container configuration lives in the
-compose `environment:` block; `.env` holds only secrets (`DATABASE_URL`/`SCANNER_DATABASE_URL`,
-`AGENT_TOKEN`, `REDOS_SSH_PASSWORD`).
+compose `environment:` block; `.env` holds only secrets (Postgres and per-service role passwords,
+`AGENT_TOKEN`, `REDOS_SSH_PASSWORD`). All schema objects live in `base/migrations`; services do not
+create tables at runtime.
 
 Deploy/update the agent with Ansible (idempotent; copies the binary only when its sha256 differs,
 then restarts the service; unreachable hosts are skipped):

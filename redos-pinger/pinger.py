@@ -22,15 +22,6 @@ DEFAULT_INTERVAL_SECONDS = 60.0
 DEFAULT_TIMEOUT_SECONDS = 1.0
 DEFAULT_CONCURRENCY = 64
 
-CREATE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS redos_reachability(
-  dns_name TEXT PRIMARY KEY,
-  ip TEXT NOT NULL DEFAULT '',
-  last_checked_at TIMESTAMPTZ NOT NULL,
-  last_ok_at TIMESTAMPTZ
-)
-"""
-
 SELECT_DEVICES_SQL = (
     "SELECT dns_name, ip FROM redos_devices "
     "WHERE ip IS NOT NULL AND btrim(ip) <> '' ORDER BY dns_name"
@@ -221,8 +212,6 @@ def run_cycle(config, connect_fn=None, now_fn=None, ping_fn=None):
             conn.autocommit = True
         except Exception:
             pass
-        conn.execute(CREATE_TABLE_SQL)
-
         try:
             raw_devices = conn.execute(SELECT_DEVICES_SQL).fetchall()
         except Exception as exc:

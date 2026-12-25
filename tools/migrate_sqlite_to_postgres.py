@@ -22,22 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "base"))
 from app import db  # noqa: E402
 
-REDOS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS redos_devices(
-  guid TEXT PRIMARY KEY,
-  dns_name TEXT NOT NULL,
-  ip TEXT
-);
-CREATE TABLE IF NOT EXISTS redos_export_status(
-  id INTEGER PRIMARY KEY CHECK(id = 1),
-  last_ok_at TIMESTAMPTZ,
-  host_count INTEGER NOT NULL DEFAULT 0,
-  last_attempt_at TIMESTAMPTZ NOT NULL,
-  last_error TEXT NOT NULL DEFAULT ''
-);
-"""
-
-
 def ts(v):
     if not v:
         return None
@@ -54,7 +38,6 @@ def main():
 
     dst = psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, autocommit=False)
     with dst:
-        dst.execute(REDOS_SCHEMA)
         dst.execute("TRUNCATE subnets, devices, addresses, sightings, runs, redos_devices, redos_export_status RESTART IDENTITY CASCADE")
         if "schema_migrations" in tables:
             dst.execute("DELETE FROM schema_migrations")

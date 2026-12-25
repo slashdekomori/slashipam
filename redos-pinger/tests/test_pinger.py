@@ -51,8 +51,6 @@ class FakeConn:
 
     def execute(self, sql, params=None):
         self.executed.append((sql, params))
-        if sql == pinger.CREATE_TABLE_SQL:
-            return FakeCursor()
         if sql == pinger.SELECT_DEVICES_SQL:
             if self.missing_devices:
                 raise FakeUndefinedTable('relation "redos_devices" does not exist')
@@ -267,8 +265,6 @@ def test_run_cycle_upserts_results_and_removes_stale_rows(caplog):
         "removed": 3,
     }
     assert pinged == ["10.0.0.1", "10.0.0.2"]
-    create_sqls = [sql for sql, _ in conn.executed if sql == pinger.CREATE_TABLE_SQL]
-    assert len(create_sqls) == 1
     assert conn.transaction_entered == 1
     assert len(conn.executemany_calls) == 1
     assert conn.executemany_calls[0] == (
@@ -300,7 +296,6 @@ def test_run_cycle_missing_devices_table_is_graceful(caplog):
     assert stats["missing_table"] is True
     assert stats["devices"] == 0
     assert conn.executemany_calls == []
-    assert any(sql == pinger.CREATE_TABLE_SQL for sql, _ in conn.executed)
     assert not any(sql == pinger.DELETE_STALE_SQL for sql, _ in conn.executed)
     assert any("redos_devices table missing" in r.getMessage() for r in caplog.records)
     assert conn.closed is True
