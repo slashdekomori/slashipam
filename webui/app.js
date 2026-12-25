@@ -554,8 +554,8 @@ async function subnetView(id) {
 /* ---------- devices ---------- */
 let devicesQ = '';
 
-function openModal(panel) {
-  const dlg = h('dialog', { class: 'modal' }, panel);
+function openModal(panel, extraClass = '') {
+  const dlg = h('dialog', { class: 'modal' + (extraClass ? ' ' + extraClass : '') }, panel);
   dlg.addEventListener('close', () => dlg.remove());
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
   pg.append(dlg);
@@ -753,22 +753,49 @@ function redosStatusEl(r) {
 
 function openRedosModal(r) {
   const close = () => dlg.close();
-  const panel = h('div', { class: 'pn' },
-    h('h2', {}, r.dns_name || 'RedOS device'),
-    r.ip_conflict ? h('span', { class: 'wa-tx', style: 'font-size:13px' }, 'IP conflict detected for this address.') : null,
-    h('label', {}, 'DNS name', h('input', { value: r.dns_name || '', readonly: true })),
-    h('label', {}, 'IP', h('input', { value: r.ip || 'not resolved', readonly: true })),
-    h('label', {}, 'Hostname', h('input', { value: r.hostname || '', readonly: true })),
-    h('label', {}, 'Status', redosStatusEl(r)),
-    h('label', {}, 'OS version', h('input', { value: r.os_version || '', readonly: true })),
-    h('label', {}, 'Agent version', h('input', { value: r.agent_version || '', readonly: true })),
-    h('label', {}, 'Machine ID', h('input', { value: r.machine_id || '', readonly: true })),
-    h('label', {}, 'Last heartbeat', h('input', { value: redosWhen(r.last_heartbeat), readonly: true })),
-    h('label', {}, 'Last reachable', h('input', { value: redosWhen(r.last_reachable), readonly: true })),
-    h('label', {}, 'Note', h('textarea', { rows: 4, readonly: true }, r.note || '')),
-    h('div', { class: 'pn-actions' },
+  const st = redosState(r);
+  const dotCls = st === 'alive' ? 'dot ok' : st === 'online' ? 'dot wa' : 'dot mu';
+  const statusCls = st === 'offline' ? 'status muted' : 'status';
+  const statusLabel = st === 'alive' ? 'Alive' : st === 'online' ? 'Online' : 'Offline';
+  const when = s => s
+    ? h('span', { class: 'rdm-when' },
+        h('span', {}, ago(s)),
+        h('span', { class: 'rdm-abs' }, new Date(s).toLocaleString()))
+    : h('span', { class: 'mu' }, 'never');
+  const row = (label, value, empty = false, mono = false) => h('div', { class: 'rdm-row' },
+    h('dt', {}, label),
+    h('dd', { class: (empty ? 'mu ' : '') + (mono ? 'mono' : '') }, value));
+  const vitals = [
+    ['IP', r.ip || 'not resolved', !r.ip],
+    ['OS version', r.os_version || '—', !r.os_version],
+    ['Agent version', r.agent_version || '—', !r.agent_version],
+  ];
+  const panel = h('div', { class: 'rdm' },
+    h('header', { class: 'rdm-head' },
+      h('div', { class: 'rdm-id' },
+        h('h2', { class: 'rdm-name' }, r.dns_name || 'RedOS device'),
+        h('span', { class: statusCls }, h('i', { class: dotCls }), statusLabel)),
+      r.ip_conflict ? h('div', { class: 'rdm-warn' },
+        h('i', { class: 'dot wa' }),
+        'IP conflict — another machine reports this address') : null),
+    h('div', { class: 'rdm-vitals' }, vitals.map(([label, value, empty]) =>
+      h('div', { class: 'rdm-vital' },
+        h('span', { class: 'rdm-label' }, label),
+        h('span', { class: 'rdm-value' + (empty ? ' mu' : '') }, value)))),
+    h('dl', { class: 'rdm-rows' },
+      row('Hostname', r.hostname || '—', !r.hostname, true),
+      row('DNS name', r.dns_name || '—', !r.dns_name, true),
+      row('Machine ID', r.machine_id || '—', !r.machine_id, true),
+      row('Last heartbeat', when(r.last_heartbeat), !r.last_heartbeat),
+      row('Last reachable', when(r.last_reachable), !r.last_reachable)),
+    h('section', { class: 'rdm-note' },
+      h('span', { class: 'rdm-label' }, 'Note'),
+      r.note
+        ? h('div', { class: 'rdm-note-body' }, r.note)
+        : h('div', { class: 'rdm-note-body mu' }, 'No note on this device')),
+    h('div', { class: 'rdm-actions' },
       h('button', { class: 'btn2', type: 'button', onclick: close }, 'Close')));
-  const dlg = openModal(panel);
+  const dlg = openModal(panel, 'rdm-dialog');
 }
 
 async function redosView() {
