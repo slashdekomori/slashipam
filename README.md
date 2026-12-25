@@ -61,6 +61,17 @@ Build a static binary with `make -C redos-agent build VERSION=0.1.0`.
 The RedOS page shows online status (heartbeat within 90s) joined by reported FQDN to
 `redos_devices.dns_name`, plus OS version, last heartbeat, agent version and note.
 
+Deploy/update the agent with Ansible (idempotent; copies the binary only when its sha256 differs,
+then restarts the service; unreachable hosts are skipped):
+
+```
+make -C redos-agent build VERSION=0.1.0
+ansible-playbook -i ansible/inventory/test.yml ansible/deploy-agent.yml \
+  -e gateway_url=http://<dev-host>:18082 -e agent_token=<token>
+```
+
+The dev gateway port is published on `GATEWAY_BIND_IP` (default `127.0.0.1`) at port 18082.
+
 ## Notes
 
 - **M2 fixture**: `scanner/tests/fixtures/arp-scan-sample.txt` is hand-written. Replace it with your own capture
