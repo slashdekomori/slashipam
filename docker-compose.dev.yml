@@ -20,9 +20,9 @@ services:
       timeout: 5s
       retries: 10
 
-  base:
-    image: slashipam-base:dev
-    container_name: slashipam-dev-base
+  web-ui:
+    image: slashipam-web-ui:dev
+    container_name: slashipam-dev-web-ui
     build: { context: ., dockerfile: base/Dockerfile }
     restart: unless-stopped
     depends_on:

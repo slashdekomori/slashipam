@@ -17,7 +17,7 @@ services:
       timeout: 5s
       retries: 10
 
-  base:
+  web-ui:
     build: { context: ., dockerfile: base/Dockerfile }
     restart: unless-stopped
     depends_on:
