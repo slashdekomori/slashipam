@@ -67,7 +67,9 @@ The RedOS page shows `alive` (agent heartbeat within 90s, green), `online` (ping
 `redos_devices.dns_name`. The table shows DNS name, IP, hostname, status and numeric OS version
 (`RED OS MUROM (7.3)` is shown as `7.3`); the search bar matches all fields, including OS version,
 agent version, note and machine ID. Clicking a row opens a read-only detail modal with all fields
-(last heartbeat, last reachable, agent version, note, machine ID, conflict warning).
+(last heartbeat, last reachable, agent version, note, machine ID, conflict warning, motherboard
+serial, disk serials, `klnagent64` status and KESL version; the hardware/security fields are
+reported by agents 0.2.1+ and shown only in the detail modal).
 
 `redos-controller` is a separate host-network container that runs every `DEPLOY_INTERVAL_SECONDS`
 (default 3600): it loads `redos_devices`, pings each IP, skips unreachable PCs, and deploys the

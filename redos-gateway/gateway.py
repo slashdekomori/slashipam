@@ -18,8 +18,15 @@ LIMITS = {
     "os_version": 128,
     "agent_version": 64,
     "note": 4096,
+    "motherboard_serial": 128,
+    "disk_serials": 2048,
+    "klnagent_status": 32,
+    "kesl_version": 64,
 }
-REPORT_FIELDS = ("hostname", "ip", "mac", "os_version", "agent_version", "note")
+REPORT_FIELDS = (
+    "hostname", "ip", "mac", "os_version", "agent_version", "note",
+    "motherboard_serial", "disk_serials", "klnagent_status", "kesl_version",
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS redos_heartbeats(
@@ -38,10 +45,21 @@ CREATE TABLE IF NOT EXISTS redos_reports(
   mac TEXT NOT NULL DEFAULT '',
   os_version TEXT NOT NULL DEFAULT '',
   agent_version TEXT NOT NULL DEFAULT '',
-  note TEXT NOT NULL DEFAULT ''
+  note TEXT NOT NULL DEFAULT '',
+  motherboard_serial TEXT NOT NULL DEFAULT '',
+  disk_serials TEXT NOT NULL DEFAULT '',
+  klnagent_status TEXT NOT NULL DEFAULT '',
+  kesl_version TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS redos_reports_machine ON redos_reports(machine_id, id);
 """
+
+MIGRATIONS = (
+    "ALTER TABLE redos_reports ADD COLUMN IF NOT EXISTS motherboard_serial TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE redos_reports ADD COLUMN IF NOT EXISTS disk_serials TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE redos_reports ADD COLUMN IF NOT EXISTS klnagent_status TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE redos_reports ADD COLUMN IF NOT EXISTS kesl_version TEXT NOT NULL DEFAULT ''",
+)
 
 
 def connect():
@@ -51,6 +69,8 @@ def connect():
 def ensure_schema(c):
     with c.transaction():
         c.execute(SCHEMA)
+        for statement in MIGRATIONS:
+            c.execute(statement)
 
 
 def init_schema():
@@ -144,15 +164,18 @@ async def report(request: Request, _=Depends(check_auth)):
     values = [field(data, name) for name in REPORT_FIELDS]
     now = datetime.now(timezone.utc)
     logged = False
+    columns = ",".join(REPORT_FIELDS)
+    placeholders = ",".join(["%s"] * len(REPORT_FIELDS))
     c = connect()
     try:
         with c.transaction():
             prev = c.execute(
-                "SELECT hostname,ip,mac,os_version,agent_version,note FROM redos_reports "
+                f"SELECT {columns} FROM redos_reports "
                 "WHERE machine_id=%s ORDER BY id DESC LIMIT 1", (machine_id,)).fetchone()
             if not prev or tuple(prev[name] for name in REPORT_FIELDS) != tuple(values):
-                c.execute("""INSERT INTO redos_reports(machine_id,received_at,hostname,ip,mac,os_version,agent_version,note)
-                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s)""", (machine_id, now, *values))
+                c.execute(
+                    f"INSERT INTO redos_reports(machine_id,received_at,{columns}) "
+                    f"VALUES(%s,%s,{placeholders})", (machine_id, now, *values))
                 logged = True
     finally:
         c.close()

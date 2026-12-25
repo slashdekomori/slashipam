@@ -111,7 +111,7 @@ def test_read_desired_version_from_file(tmp_path):
 
 
 def test_read_desired_version_repo_file():
-    assert controller.read_desired_version() == "0.2.0"
+    assert controller.read_desired_version() == "0.2.1"
 
 
 def test_read_desired_version_rejects_empty_and_missing(tmp_path):

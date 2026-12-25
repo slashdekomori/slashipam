@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -106,6 +108,125 @@ func osVersion(path string) string {
 	return ""
 }
 
+type diskSerial struct {
+	Name   string `json:"name"`
+	Serial string `json:"serial"`
+}
+
+var boardSerialPath = "/sys/class/dmi/id/board_serial"
+var versionPattern = regexp.MustCompile(`\d+(?:\.\d+)+(?:-\d+)?`)
+
+func isPlaceholderSerial(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "default string", "none", "not specified", "not applicable",
+		"to be filled by o.e.m.", "to be filled by oem", "system serial number",
+		"base board serial number", "unknown":
+		return true
+	}
+	return false
+}
+
+func readBoardSerial(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	s := strings.TrimSpace(string(b))
+	if isPlaceholderSerial(s) {
+		return ""
+	}
+	return s
+}
+
+func parseLsblkDisks(out string) []diskSerial {
+	disks := make([]diskSerial, 0)
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 3 {
+			continue
+		}
+		typ, name := fields[0], fields[1]
+		serial := strings.Join(fields[2:], " ")
+		if typ != "disk" || name == "" || isPlaceholderSerial(serial) {
+			continue
+		}
+		if strings.HasPrefix(name, "zram") || strings.HasPrefix(name, "loop") {
+			continue
+		}
+		disks = append(disks, diskSerial{Name: name, Serial: serial})
+	}
+	return disks
+}
+
+func runCommand(timeout time.Duration, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+func collectDiskSerials() string {
+	out, err := runCommand(3*time.Second, "lsblk", "-dn", "-o", "TYPE,NAME,SERIAL")
+	if err != nil {
+		return "[]"
+	}
+	b, err := json.Marshal(parseLsblkDisks(out))
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func parseKlnagentStatus(out string) string {
+	fields := strings.Fields(out)
+	if len(fields) == 0 {
+		return "unknown"
+	}
+	state := strings.ToLower(fields[0])
+	switch state {
+	case "active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance":
+		return state
+	}
+	return "unknown"
+}
+
+func collectKlnagentStatus() string {
+	out, _ := runCommand(3*time.Second, "systemctl", "is-active", "klnagent64")
+	return parseKlnagentStatus(out)
+}
+
+func parseKeslVersion(out string) string {
+	for _, line := range strings.Split(out, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "kesl-") {
+			v := strings.TrimPrefix(l, "kesl-")
+			if i := strings.LastIndex(v, "."); i > 0 {
+				v = v[:i]
+			}
+			if v != "" {
+				return v
+			}
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(strings.ToLower(line), "version") {
+			if m := versionPattern.FindString(line); m != "" {
+				return m
+			}
+		}
+	}
+	return ""
+}
+
+func collectKeslVersion() string {
+	out, _ := runCommand(3*time.Second, "rpm", "-q", "kesl")
+	if v := parseKeslVersion(out); v != "" {
+		return v
+	}
+	out, _ = runCommand(3*time.Second, "/opt/kaspersky/kesl/bin/kesl-control", "--app-info")
+	return parseKeslVersion(out)
+}
+
 func fqdn() string {
 	if out, err := exec.Command("hostname", "-f").Output(); err == nil {
 		if h := strings.TrimSpace(string(out)); h != "" {
@@ -181,13 +302,17 @@ func macForIP(ip string) string {
 func gatherReport(cfg Config) map[string]string {
 	ip := localIP(cfg.GatewayURL)
 	return map[string]string{
-		"machine_id":    readMachineID(cfg.MachineIDPath),
-		"hostname":      fqdn(),
-		"ip":            ip,
-		"mac":           macForIP(ip),
-		"os_version":    osVersion(cfg.OSReleasePath),
-		"agent_version": version,
-		"note":          readNote(cfg.NotePath),
+		"machine_id":         readMachineID(cfg.MachineIDPath),
+		"hostname":           fqdn(),
+		"ip":                 ip,
+		"mac":                macForIP(ip),
+		"os_version":         osVersion(cfg.OSReleasePath),
+		"agent_version":      version,
+		"note":               readNote(cfg.NotePath),
+		"motherboard_serial": readBoardSerial(boardSerialPath),
+		"disk_serials":       collectDiskSerials(),
+		"klnagent_status":    collectKlnagentStatus(),
+		"kesl_version":       collectKeslVersion(),
 	}
 }
 

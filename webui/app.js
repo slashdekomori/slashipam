@@ -770,6 +770,19 @@ function openRedosModal(r) {
     ['OS version', r.os_version || '—', !r.os_version],
     ['Agent version', r.agent_version || '—', !r.agent_version],
   ];
+  const kln = (r.klnagent_status || '').trim();
+  const klnEl = !kln
+    ? h('span', { class: 'mu' }, '—')
+    : kln === 'active'
+      ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Active')
+      : h('span', { class: 'status muted' }, h('i', { class: 'dot er' }), 'Down',
+          h('span', { class: 'rdm-state' }, kln));
+  const disks = Array.isArray(r.disk_serials) ? r.disk_serials : [];
+  const disksEl = disks.length
+    ? h('div', { class: 'rdm-disks' }, disks.map(d => h('div', { class: 'rdm-disk' },
+        d.name ? h('span', { class: 'rdm-disk-name' }, d.name) : null,
+        h('span', { class: 'mono' }, d.serial))))
+    : h('span', { class: 'mu' }, '—');
   const panel = h('div', { class: 'rdm' },
     h('header', { class: 'rdm-head' },
       h('div', { class: 'rdm-id' },
@@ -787,7 +800,11 @@ function openRedosModal(r) {
       row('DNS name', r.dns_name || '—', !r.dns_name, true),
       row('Machine ID', r.machine_id || '—', !r.machine_id, true),
       row('Last heartbeat', when(r.last_heartbeat), !r.last_heartbeat),
-      row('Last reachable', when(r.last_reachable), !r.last_reachable)),
+      row('Last reachable', when(r.last_reachable), !r.last_reachable),
+      row('Motherboard serial', r.motherboard_serial || '—', !r.motherboard_serial, true),
+      row('Disk serials', disksEl, !disks.length),
+      row('KL agent', klnEl),
+      row('KESL version', r.kesl_version || '—', !r.kesl_version, true)),
     h('section', { class: 'rdm-note' },
       h('span', { class: 'rdm-label' }, 'Note'),
       r.note
@@ -806,7 +823,9 @@ async function redosView() {
   const renderList = () => {
     const q = redosQ.trim().toLowerCase();
     const filtered = !q ? list : list.filter(r =>
-      [r.dns_name, r.ip, r.hostname, redosState(r), r.os_version, r.agent_version, r.note, r.machine_id]
+      [r.dns_name, r.ip, r.hostname, redosState(r), r.os_version, r.agent_version, r.note, r.machine_id,
+        r.motherboard_serial, r.klnagent_status, r.kesl_version,
+        ...(Array.isArray(r.disk_serials) ? r.disk_serials.flatMap(d => [d.name, d.serial]) : [])]
         .some(v => String(v ?? '').toLowerCase().includes(q)));
     const alive = filtered.filter(r => redosState(r) === 'alive').length;
     const online = filtered.filter(r => redosState(r) === 'online').length;

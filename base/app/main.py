@@ -380,6 +380,26 @@ def norm_os_version(v):
     m = re.search(r"\d+(?:\.\d+)*", v)
     return m.group(0) if m else v
 
+def parse_disk_serials(value):
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out = []
+    for item in data:
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            serial = str(item.get("serial") or "").strip()
+            if serial:
+                out.append({"name": name, "serial": serial})
+        elif isinstance(item, str) and item.strip():
+            out.append({"name": "", "serial": item.strip()})
+    return out
+
 @app.get("/api/redos")
 def list_redos(c=DB):
     if not table_exists(c, "redos_devices"):
@@ -439,6 +459,10 @@ def list_redos(c=DB):
             "os_version": norm_os_version(rep["os_version"]) if rep else "",
             "agent_version": rep["agent_version"] if rep else "",
             "note": rep["note"] if rep else "",
+            "motherboard_serial": (rep.get("motherboard_serial") or "") if rep else "",
+            "disk_serials": parse_disk_serials(rep.get("disk_serials")) if rep else [],
+            "klnagent_status": (rep.get("klnagent_status") or "") if rep else "",
+            "kesl_version": (rep.get("kesl_version") or "") if rep else "",
             "machine_id": machine_id,
             "ip_conflict": conflict,
         })

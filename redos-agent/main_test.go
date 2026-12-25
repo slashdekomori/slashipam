@@ -121,3 +121,54 @@ func TestPostJSONSendsTokenAndBody(t *testing.T) {
 		t.Fatal("expected error for 401")
 	}
 }
+
+func TestBoardAndDiskSerialParsing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "board_serial")
+	os.WriteFile(path, []byte("BR80H8011500709\n"), 0644)
+	if got := readBoardSerial(path); got != "BR80H8011500709" {
+		t.Fatalf("board serial: %q", got)
+	}
+	os.WriteFile(path, []byte("Default string\n"), 0644)
+	if got := readBoardSerial(path); got != "" {
+		t.Fatalf("placeholder board serial should be empty, got %q", got)
+	}
+	if got := readBoardSerial(filepath.Join(dir, "missing")); got != "" {
+		t.Fatalf("missing board serial should be empty, got %q", got)
+	}
+
+	out := "rom  sr0     3522551_2E8043502766\n" +
+		"disk zram0\n" +
+		"disk nvme0n1 SZSM32011100006455\n" +
+		"disk sda  A1270706130100015137\n" +
+		"loop0\n"
+	disks := parseLsblkDisks(out)
+	if len(disks) != 2 || disks[0].Name != "nvme0n1" || disks[0].Serial != "SZSM32011100006455" ||
+		disks[1].Name != "sda" || disks[1].Serial != "A1270706130100015137" {
+		t.Fatalf("unexpected disks: %#v", disks)
+	}
+}
+
+func TestKlnagentAndKeslParsing(t *testing.T) {
+	for in, want := range map[string]string{
+		"active\n":   "active",
+		"inactive":   "inactive",
+		"failed\n":   "failed",
+		"":           "unknown",
+		"garbage\n":  "unknown",
+		"activating": "activating",
+	} {
+		if got := parseKlnagentStatus(in); got != want {
+			t.Fatalf("klnagent %q: got %q want %q", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"kesl-12.2.0-2412.x86_64\n":                                     "12.2.0-2412",
+		"package kesl is not installed":                                 "",
+		"Kaspersky Endpoint Security for Linux\nVersion: 12.2.0-2412\n": "12.2.0-2412",
+	} {
+		if got := parseKeslVersion(in); got != want {
+			t.Fatalf("kesl %q: got %q want %q", in, got, want)
+		}
+	}
+}
