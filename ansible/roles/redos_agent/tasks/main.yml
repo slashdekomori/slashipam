@@ -1,0 +1,120 @@
+---
+- name: Check required variables
+  ansible.builtin.assert:
+    that:
+      - redos_agent_gateway_url | length > 0
+      - redos_agent_token | length > 0
+  delegate_to: localhost
+  run_once: true
+  become: false
+  tags: [always]
+
+- name: Read local agent checksum
+  ansible.builtin.stat:
+    path: "{{ redos_agent_binary }}"
+    checksum_algorithm: sha256
+  delegate_to: localhost
+  run_once: true
+  become: false
+  register: local_binary
+  tags: [always]
+
+- name: Fail when the local agent binary is missing
+  ansible.builtin.assert:
+    that:
+      - local_binary.stat.exists
+    msg: "Build the agent first: make -C redos-agent build"
+  delegate_to: localhost
+  run_once: true
+  become: false
+  tags: [always]
+
+- name: Set local checksum fact
+  ansible.builtin.set_fact:
+    redos_agent_sha256: "{{ local_binary.stat.checksum }}"
+  tags: [always]
+
+- name: Check SSH reachability
+  ansible.builtin.raw: "true"
+  register: reachable
+  changed_when: false
+  ignore_unreachable: true
+  ignore_errors: true
+  tags: [always]
+
+- name: Queue DNS fallback for unreachable hosts with an IP
+  ansible.builtin.add_host:
+    name: "{{ inventory_hostname }}"
+    groups: redos_agents_dns
+    ansible_host: "{{ redos_dns_name }}"
+  when:
+    - not (redos_agent_fallback_pass | bool)
+    - (reachable.unreachable | default(false)) or (reachable.failed | default(false))
+    - (redos_ip | default('')) | length > 0
+    - (redos_dns_name | default('')) | length > 0
+  tags: [always]
+
+- name: Skip unreachable host
+  ansible.builtin.meta: end_host
+  when: (reachable.unreachable | default(false)) or (reachable.failed | default(false))
+  tags: [always]
+
+- name: Read installed agent checksum
+  ansible.builtin.raw: "sha256sum /usr/local/bin/redos-agent 2>/dev/null | awk '{print $1}'"
+  register: remote_sha
+  changed_when: false
+  failed_when: false
+  tags: [always]
+
+- name: Ensure config directory exists
+  ansible.builtin.raw: "install -d -m 0750 /etc/redos-agent"
+  changed_when: false
+
+- name: Install agent binary
+  ansible.builtin.copy:
+    src: "{{ redos_agent_binary }}"
+    dest: /usr/local/bin/redos-agent
+    owner: root
+    group: root
+    mode: "0755"
+  when: (remote_sha.stdout | trim) != redos_agent_sha256
+  register: binary_changed
+
+- name: Install systemd unit
+  ansible.builtin.copy:
+    src: "{{ redos_agent_unit }}"
+    dest: /etc/systemd/system/redos-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: unit_changed
+
+- name: Write agent config
+  ansible.builtin.copy:
+    content: |
+      GATEWAY_URL={{ redos_agent_gateway_url }}
+      AGENT_TOKEN={{ redos_agent_token }}
+    dest: /etc/redos-agent/agent.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  register: env_changed
+
+- name: Check whether the service is active
+  ansible.builtin.raw: "systemctl is-active redos-agent"
+  register: active_state
+  changed_when: false
+  failed_when: false
+
+- name: Enable and restart the agent
+  ansible.builtin.raw: "systemctl daemon-reload && systemctl enable redos-agent && systemctl restart redos-agent"
+  when: >-
+    (binary_changed is changed) or (unit_changed is changed) or
+    (env_changed is changed) or ((active_state.stdout | trim) != 'active')
+
+- name: Verify the agent is active
+  ansible.builtin.raw: "systemctl is-active redos-agent"
+  register: final_state
+  changed_when: false
+  failed_when: (final_state.stdout | trim) != 'active'

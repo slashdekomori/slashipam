@@ -1,124 +1,20 @@
 ---
 # Deploy or update redos-agent on RedOS PCs.
 # Usage:
-#   ansible-playbook -i ansible/inventory/test.yml ansible/deploy-agent.yml \
+#   ansible-playbook -i ansible/inventory.py ansible/deploy-agent.yml \
 #     -e gateway_url=https://gateway-dev.example -e agent_token=secret
 - name: Deploy redos-agent
   hosts: redos_agents
   gather_facts: false
   any_errors_fatal: false
+  roles:
+    - redos_agent
 
+- name: Deploy redos-agent via DNS fallback
+  hosts: redos_agents_dns
+  gather_facts: false
+  any_errors_fatal: false
   vars:
-    redos_agent_binary: "{{ playbook_dir }}/../redos-agent/dist/redos-agent"
-    redos_agent_unit: "{{ playbook_dir }}/../redos-agent/redos-agent.service"
-    redos_agent_gateway_url: "{{ gateway_url | default(lookup('env', 'GATEWAY_URL'), true) }}"
-    redos_agent_token: "{{ agent_token | default(lookup('env', 'AGENT_TOKEN'), true) }}"
-
-  tasks:
-    - name: Check required variables and local binary
-      ansible.builtin.assert:
-        that:
-          - redos_agent_gateway_url | length > 0
-          - redos_agent_token | length > 0
-      delegate_to: localhost
-      run_once: true
-      become: false
-      tags: [always]
-
-    - name: Read local agent checksum
-      ansible.builtin.stat:
-        path: "{{ redos_agent_binary }}"
-        checksum_algorithm: sha256
-      delegate_to: localhost
-      run_once: true
-      become: false
-      register: local_binary
-      tags: [always]
-
-    - name: Fail when the local agent binary is missing
-      ansible.builtin.assert:
-        that:
-          - local_binary.stat.exists
-        msg: "Build the agent first: make -C redos-agent build"
-      delegate_to: localhost
-      run_once: true
-      become: false
-      tags: [always]
-
-    - name: Set local checksum fact
-      ansible.builtin.set_fact:
-        redos_agent_sha256: "{{ local_binary.stat.checksum }}"
-      tags: [always]
-
-    - name: Check SSH reachability
-      ansible.builtin.raw: "true"
-      register: reachable
-      changed_when: false
-      ignore_unreachable: true
-      ignore_errors: true
-      tags: [always]
-
-    - name: Skip unreachable host
-      ansible.builtin.meta: end_host
-      when: reachable.unreachable | default(false) or reachable.failed | default(false)
-      tags: [always]
-
-    - name: Read installed agent checksum
-      ansible.builtin.raw: "sha256sum /usr/local/bin/redos-agent 2>/dev/null | awk '{print $1}'"
-      register: remote_sha
-      changed_when: false
-      failed_when: false
-      tags: [always]
-
-    - name: Ensure config directory exists
-      ansible.builtin.raw: "install -d -m 0750 /etc/redos-agent"
-      changed_when: false
-
-    - name: Install agent binary
-      ansible.builtin.copy:
-        src: "{{ redos_agent_binary }}"
-        dest: /usr/local/bin/redos-agent
-        owner: root
-        group: root
-        mode: "0755"
-      when: (remote_sha.stdout | trim) != redos_agent_sha256
-      register: binary_changed
-
-    - name: Install systemd unit
-      ansible.builtin.copy:
-        src: "{{ redos_agent_unit }}"
-        dest: /etc/systemd/system/redos-agent.service
-        owner: root
-        group: root
-        mode: "0644"
-      register: unit_changed
-
-    - name: Write agent config
-      ansible.builtin.copy:
-        content: |
-          GATEWAY_URL={{ redos_agent_gateway_url }}
-          AGENT_TOKEN={{ redos_agent_token }}
-        dest: /etc/redos-agent/agent.env
-        owner: root
-        group: root
-        mode: "0600"
-      no_log: true
-      register: env_changed
-
-    - name: Check whether the service is active
-      ansible.builtin.raw: "systemctl is-active redos-agent"
-      register: active_state
-      changed_when: false
-      failed_when: false
-
-    - name: Enable and restart the agent
-      ansible.builtin.raw: "systemctl daemon-reload && systemctl enable redos-agent && systemctl restart redos-agent"
-      when: >-
-        (binary_changed is changed) or (unit_changed is changed) or
-        (env_changed is changed) or ((active_state.stdout | trim) != 'active')
-
-    - name: Verify the agent is active
-      ansible.builtin.raw: "systemctl is-active redos-agent"
-      register: final_state
-      changed_when: false
-      failed_when: (final_state.stdout | trim) != 'active'
+    redos_agent_fallback_pass: true
+  roles:
+    - redos_agent

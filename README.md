@@ -72,6 +72,18 @@ ansible-playbook -i ansible/inventory/test.yml ansible/deploy-agent.yml \
 
 The dev gateway port is published on `GATEWAY_BIND_IP` (default `127.0.0.1`) at port 18082.
 
+For all PCs, use the dynamic inventory built from `redos_devices` (needs `DATABASE_URL` and psycopg
+where ansible-playbook runs; host key is the DNS name, `ansible_host` is the IP or the DNS name when
+the IP is missing, SSH user defaults to `root`, override with `REDOS_ANSIBLE_USER`):
+
+```
+DATABASE_URL=postgresql://slashipam:...@127.0.0.1:15432/slashipam \
+  ansible-playbook -i ansible/inventory.py ansible/deploy-agent.yml \
+  -e gateway_url=... -e agent_token=...
+```
+
+If a PC is unreachable on its IP, the playbook queues it for a second pass using `redos_dns_name`.
+
 ## Notes
 
 - **M2 fixture**: `scanner/tests/fixtures/arp-scan-sample.txt` is hand-written. Replace it with your own capture

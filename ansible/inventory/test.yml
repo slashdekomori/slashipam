@@ -1,3 +1,5 @@
 redos_agents:
   hosts:
     redos-8-test:
+redos_agents_dns:
+  hosts: {}
