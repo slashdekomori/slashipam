@@ -44,6 +44,16 @@ def test_service_roles_are_limited(api):
         gateway.execute("UPDATE redos_reports SET note='x'")
     gateway.close()
 
+    scanner = psycopg.connect(role_url("slashipam_scanner", "test-scanner"), autocommit=True)
+    scanner.execute("SELECT count(*) FROM subnets").fetchone()
+    scanner.execute("""INSERT INTO sightings(ip,mac,first_seen,last_seen)
+        VALUES('10.9.0.5','',now(),now()) ON CONFLICT(ip,mac) DO UPDATE SET last_seen=excluded.last_seen""")
+    scanner.execute("DELETE FROM sightings WHERE ip='10.9.0.5'")
+    scanner.execute("INSERT INTO runs(id,subnet_id,started_at,ok) VALUES('scan-1',1,now(),true)")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        scanner.execute("DELETE FROM subnets WHERE id=1")
+    scanner.close()
+
     pinger = psycopg.connect(role_url("slashipam_pinger", "test-pinger"), autocommit=True)
     pinger.execute("INSERT INTO redos_reachability(dns_name,last_checked_at) VALUES('pc.lan',now())")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):

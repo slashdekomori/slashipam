@@ -17,14 +17,32 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    image: slashipam-web-ui:dev
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+    build: { context: ., dockerfile: base/Dockerfile }
+    command: ["python", "-m", "app.migrate"]
+    networks: [dbnet]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql://${POSTGRES_USER:-slashipam}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-slashipam}
+      WEB_DB_PASSWORD: ${WEB_DB_PASSWORD:?set WEB_DB_PASSWORD in .env}
+      SCANNER_DB_PASSWORD: ${SCANNER_DB_PASSWORD:?set SCANNER_DB_PASSWORD in .env}
+      GATEWAY_DB_PASSWORD: ${GATEWAY_DB_PASSWORD:?set GATEWAY_DB_PASSWORD in .env}
+      PINGER_DB_PASSWORD: ${PINGER_DB_PASSWORD:?set PINGER_DB_PASSWORD in .env}
+      CONTROLLER_DB_PASSWORD: ${CONTROLLER_DB_PASSWORD:?set CONTROLLER_DB_PASSWORD in .env}
+      EXPORTER_DB_PASSWORD: ${EXPORTER_DB_PASSWORD:?set EXPORTER_DB_PASSWORD in .env}
+
   web-ui:
     build: { context: ., dockerfile: base/Dockerfile }
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     ports: ["8080:8080"]
     environment:
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      DATABASE_URL: postgresql://slashipam_web:${WEB_DB_PASSWORD:?set WEB_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-slashipam}
     networks: [dbnet]
 
   scanner:
@@ -32,10 +50,11 @@ services:
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     network_mode: host        # needed so arp-scan sees the real LAN
     cap_add: [NET_RAW, NET_ADMIN]
     environment:
-      DATABASE_URL: ${SCANNER_DATABASE_URL:?set SCANNER_DATABASE_URL in .env}
+      DATABASE_URL: postgresql://slashipam_scanner:${SCANNER_DB_PASSWORD:?set SCANNER_DB_PASSWORD in .env}@127.0.0.1:${POSTGRES_PORT:-15432}/${POSTGRES_DB:-slashipam}
       SCAN_TICK_SECONDS: ${SCAN_TICK_SECONDS:-60}
 
 networks:
