@@ -149,6 +149,34 @@ func TestBoardAndDiskSerialParsing(t *testing.T) {
 	}
 }
 
+func TestUserParsing(t *testing.T) {
+	who := "ivanov   pts/0        2026-12-28 09:00 (10.0.0.5)\n" +
+		"слепокуров :0           2026-12-28 08:00 (:0)\n" +
+		"ivanov   pts/1        2026-12-28 09:10 (10.0.0.6)\n" +
+		"reboot   system boot  2026-12-28 07:00\n"
+	users := parseWhoUsers(who)
+	if len(users) != 2 || users[0] != "ivanov" || users[1] != "слепокуров" {
+		t.Fatalf("who users: %#v", users)
+	}
+	loginctl := "c1 1000 ivanov seat0 tty1\nc2 1001 170\\\\ivanov - pts/0\n"
+	users = parseLoginctlUsers(loginctl)
+	if len(users) != 1 || users[0] != "ivanov" {
+		t.Fatalf("loginctl users: %#v", users)
+	}
+	lastOut := "ivanov   pts/0  10.0.0.5  Mon Dec 28 09:10:00 2026   still logged in\n" +
+		"слепокуров tty1 :0  Sun Dec 27 08:00:00 2026 - Mon Dec 28 09:00:00 2026  (1+01:00)\n" +
+		"ivanov   pts/1  10.0.0.6  Sat Dec 26 12:00:00 2026 - Sat Dec 26 12:30:00 2026  (00:30)\n" +
+		"reboot   system boot 6.1.0  Mon Dec 28 07:00:00 2026   still running\n" +
+		"wtmp begins Mon Dec 01 00:00:00 2026\n"
+	events := parseLastUsers(lastOut)
+	if len(events) != 2 || events[0].User != "ivanov" || !strings.HasPrefix(events[0].At, "2026-12-28T09:10:00") {
+		t.Fatalf("last events: %#v", events)
+	}
+	if events[1].User != "слепокуров" || !strings.HasPrefix(events[1].At, "2026-12-27T08:00:00") {
+		t.Fatalf("last events: %#v", events)
+	}
+}
+
 func TestKlnagentAndKeslParsing(t *testing.T) {
 	for in, want := range map[string]string{
 		"active\n":   "active",

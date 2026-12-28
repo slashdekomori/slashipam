@@ -223,6 +223,8 @@ dialog.modal .rdm{display:flex;flex-direction:column;gap:16px;width:100%;max-hei
 .rdm-disks{display:flex;flex-direction:column;gap:4px}
 .rdm-disk{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
 .rdm-disk-name{font:500 12px/20px "JetBrains Mono",monospace;color:var(--mu)}
+.rdm-logins{display:flex;flex-direction:column;gap:4px}
+.rdm-login-at{font-size:12px;color:var(--mu);margin-left:8px}
 .rdm-state{margin-left:4px;font-size:12px;color:var(--mu)}
 .rdm-abs{font:400 12px/16px "JetBrains Mono",monospace;color:var(--mu);font-variant-numeric:tabular-nums}
 .rdm-note{display:flex;flex-direction:column;gap:8px}

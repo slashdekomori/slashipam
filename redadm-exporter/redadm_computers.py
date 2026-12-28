@@ -177,8 +177,9 @@ def refresh_access(base_url: str, refresh_token: str, timeout: float) -> str:
 
 
 # --------------------------------------------------------------------------- api
-def api_get(base_url: str, token: str, page_size: int, timeout: float, page: int = 1) -> list[dict]:
-    params = {"req": "computer", "page_size": page_size}
+def api_get(base_url: str, token: str, page_size: int, timeout: float, page: int = 1,
+            req: str = "computer") -> list[dict]:
+    params = {"req": req, "page_size": page_size}
     if page != 1:
         params["page"] = page
     qs = urllib.parse.urlencode(params)
@@ -195,14 +196,15 @@ def api_get(base_url: str, token: str, page_size: int, timeout: float, page: int
 
 
 def _get_with_refresh(base_url: str, token: str, page_size: int, timeout: float,
-                      refresh_token: str | None = None, page: int = 1) -> tuple[list[dict], str]:
+                      refresh_token: str | None = None, page: int = 1,
+                      req: str = "computer") -> tuple[list[dict], str]:
     """One API call, refreshing the access token once on 401."""
     try:
-        return api_get(base_url, token, page_size, timeout, page=page), token
+        return api_get(base_url, token, page_size, timeout, page=page, req=req), token
     except urllib.error.HTTPError as e:
         if e.code == 401 and refresh_token:
             token = refresh_access(base_url, refresh_token, timeout)
-            return api_get(base_url, token, page_size, timeout, page=page), token
+            return api_get(base_url, token, page_size, timeout, page=page, req=req), token
         raise
 
 
@@ -211,7 +213,8 @@ def _row_key(r: dict) -> str:
 
 
 def _resolve_plateau(base_url: str, token: str, timeout: float, rows: list[dict], page_size: int,
-                     refresh_token: str | None = None, reason: str = "", strict: bool = False) -> list[dict]:
+                     refresh_token: str | None = None, reason: str = "", strict: bool = False,
+                     req: str = "computer") -> list[dict]:
     """The server answered with exactly `page_size` rows no matter how big we ask.
 
     That means either (a) the list really has exactly that many rows, or (b) the
@@ -225,7 +228,7 @@ def _resolve_plateau(base_url: str, token: str, timeout: float, rows: list[dict]
     pagination_works = False
     while page <= 10_000:
         page_rows, token = _get_with_refresh(base_url, token, page_size, timeout,
-                                             refresh_token, page=page)
+                                             refresh_token, page=page, req=req)
         if not page_rows:
             break
         fresh = [r for r in page_rows if _row_key(r) not in seen]
@@ -252,7 +255,7 @@ def _resolve_plateau(base_url: str, token: str, timeout: float, rows: list[dict]
 
 def fetch_all_computers(base_url: str, token: str, timeout: float, page_size: int = 10000,
                         refresh_token: str | None = None, max_page_size: int = 1_000_000,
-                        strict: bool = False) -> list[dict]:
+                        strict: bool = False, req: str = "computer") -> list[dict]:
     """Fetch every computer, whatever the count.
 
     The API only paginates through `page_size` (page/offset params are ignored
@@ -263,19 +266,19 @@ def fetch_all_computers(base_url: str, token: str, timeout: float, page_size: in
     prev_n: int | None = None
     prev_size: int | None = None
     while True:
-        rows, token = _get_with_refresh(base_url, token, size, timeout, refresh_token)
+        rows, token = _get_with_refresh(base_url, token, size, timeout, refresh_token, req=req)
         n = len(rows)
         if n == 0 or n < size:
             if n and prev_n is not None and n == prev_n and prev_n == prev_size:
                 # same count for page_size=n and for this bigger one: exact total
                 # or a server cap at n -- try real pagination to find out
                 return _resolve_plateau(base_url, token, timeout, rows, prev_size, refresh_token,
-                                        strict=strict)
+                                        strict=strict, req=req)
             return rows
         # n == size: the list may be longer than requested
         if size >= max_page_size:
             return _resolve_plateau(base_url, token, timeout, rows, size, refresh_token,
-                                    reason=f"max_page_size={max_page_size} reached", strict=strict)
+                                    reason=f"max_page_size={max_page_size} reached", strict=strict, req=req)
         prev_n, prev_size = n, size
         size = min(size * 2, max_page_size)
 

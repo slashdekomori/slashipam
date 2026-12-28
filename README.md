@@ -76,7 +76,9 @@ The RedOS page shows `alive` (agent heartbeat within 90s, green), `online` (ping
 agent version, note and machine ID. Clicking a row opens a read-only detail modal with all fields
 (last heartbeat, last reachable, agent version, note, machine ID, conflict warning, motherboard
 serial, disk serials, `klnagent64` status and KESL version; the hardware/security fields are
-reported by agents 0.2.1+ and shown only in the detail modal).
+reported by agents 0.2.1+ and shown only in the detail modal). Agents 0.3.0+ also report all
+currently logged-in usernames (`current_users`) and the recent unique login history (`last_users`);
+the API joins them with `redos_users` to show people's display names, with the raw login as fallback.
 
 `redos-controller` is a separate host-network container that runs every `DEPLOY_INTERVAL_SECONDS`
 (default 3600): it loads `redos_devices`, pings each IP, skips unreachable PCs, and deploys the
@@ -91,11 +93,12 @@ create tables at runtime.
 
 `redadm-exporter` logs in to RedADM, fetches all computers in strict mode, validates hostnames,
 resolves them to IPv4 through `DNS_SERVER` and replaces `redos_devices` in one transaction every
-`EXPORT_INTERVAL_SECONDS` (default 43200). A run with no hosts or fewer than `MIN_HOST_RATIO`
-(default 0.5) of the last good run is rejected and the previous rows are kept. The last good run
-and last error are stored in `redos_export_status`. It connects as the `slashipam_exporter` DB role
-using `EXPORTER_DB_PASSWORD`; `.env` also holds `REDADM_URL`, `REDADM_USERNAME`,
-`REDADM_PASSWORD` and `DNS_SERVER`. Run one export locally with
+`EXPORT_INTERVAL_SECONDS` (default 43200). It also exports RedADM user accounts (`sAMAccountName`,
+`displayName`, UPN) into `redos_users` so the UI can resolve reported logins to people. A run with
+no hosts or fewer than `MIN_HOST_RATIO` (default 0.5) of the last good run is rejected and the
+previous rows are kept. The last good run and last error are stored in `redos_export_status`. It
+connects as the `slashipam_exporter` DB role using `EXPORTER_DB_PASSWORD`; `.env` also holds
+`REDADM_URL`, `REDADM_USERNAME`, `REDADM_PASSWORD` and `DNS_SERVER`. Run one export locally with
 `cd redadm-exporter && python3 sync.py --once`.
 
 Deploy/update the agent with Ansible (idempotent; copies the binary only when its sha256 differs,

@@ -64,12 +64,13 @@ def seed_redos(devices, reports, heartbeats, reachability=None):
             c.execute("INSERT INTO redos_devices VALUES(%s,%s,%s)", (g, dns, ip))
         for r in reports:
             c.execute("""INSERT INTO redos_reports(machine_id,received_at,hostname,ip,mac,os_version,agent_version,note,
-                motherboard_serial,disk_serials,klnagent_status,kesl_version)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                motherboard_serial,disk_serials,klnagent_status,kesl_version,current_users,last_users)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                       (r["machine_id"], r["received_at"], r["hostname"], r.get("ip", ""), r.get("mac", ""),
                        r.get("os_version", ""), r.get("agent_version", ""), r.get("note", ""),
                        r.get("motherboard_serial", ""), r.get("disk_serials", ""),
-                       r.get("klnagent_status", ""), r.get("kesl_version", "")))
+                       r.get("klnagent_status", ""), r.get("kesl_version", ""),
+                       r.get("current_users", "[]"), r.get("last_users", "[]")))
         for m, ts in heartbeats:
             c.execute("INSERT INTO redos_heartbeats(machine_id,source_ip,received_at) VALUES(%s,%s,%s)", (m, "", ts))
         if reachability is not None:
@@ -355,6 +356,37 @@ def test_redos_hardware_and_agent_fields(api):
     assert row["kesl_version"] == "12.2.0-2412"
 
 
+def test_redos_users_are_resolved_to_display_names(api):
+    from app import db
+    nowdt = datetime.now(timezone.utc)
+    c = db.connect()
+    with c.transaction():
+        c.execute("""INSERT INTO redos_users(guid,account_name,display_name,upn) VALUES
+            ('u1','ivanov','Иванов Иван','ivanov@170.zdrav48.lo'),
+            ('u2','слепокуров','Слепокуров Александр Михайлович','слепокуров@170.zdrav48.lo')""")
+    c.close()
+    seed_redos(
+        [("g1", "pc1.lan", "10.0.0.1")],
+        [{
+            "machine_id": "m1", "received_at": nowdt, "hostname": "pc1.lan", "ip": "10.0.0.1",
+            "current_users": '["170\\\\ivanov","слепокуров"]',
+            "last_users": '[{"user":"слепокуров","at":"2026-12-28T06:32:44+00:00"},'
+                          '{"user":"unknown","at":"2026-12-27T10:00:00+00:00"}]',
+        }],
+        [],
+    )
+    row = api.get("/api/redos").json()[0]
+    assert row["current_users"] == [
+        {"login": "170\\ivanov", "name": "Иванов Иван"},
+        {"login": "слепокуров", "name": "Слепокуров Александр Михайлович"},
+    ]
+    assert row["last_users"] == [
+        {"login": "слепокуров", "name": "Слепокуров Александр Михайлович",
+         "at": "2026-12-28T06:32:44+00:00"},
+        {"login": "unknown", "name": "", "at": "2026-12-27T10:00:00+00:00"},
+    ]
+
+
 def test_redos_old_schema_defaults_new_fields(api):
     from app import db
     c = db.connect()
@@ -373,3 +405,4 @@ def test_redos_old_schema_defaults_new_fields(api):
     row = api.get("/api/redos").json()[0]
     assert row["motherboard_serial"] == "" and row["disk_serials"] == []
     assert row["klnagent_status"] == "" and row["kesl_version"] == ""
+    assert row["current_users"] == [] and row["last_users"] == []

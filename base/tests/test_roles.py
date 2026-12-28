@@ -69,6 +69,14 @@ def test_service_roles_are_limited(api):
     exporter = psycopg.connect(role_url("slashipam_exporter", "test-exporter"), autocommit=True)
     exporter.execute("INSERT INTO redos_devices VALUES('g','pc.lan',NULL)")
     exporter.execute("DELETE FROM redos_devices")
+    exporter.execute("INSERT INTO redos_users(guid,account_name) VALUES('u','ivanov')")
+    exporter.execute("DELETE FROM redos_users")
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         exporter.execute("INSERT INTO redos_reports(machine_id,received_at) VALUES('m',now())")
     exporter.close()
+
+    web = psycopg.connect(role_url("slashipam_web", "test-web"), autocommit=True)
+    web.execute("SELECT count(*) FROM redos_users").fetchone()
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        web.execute("INSERT INTO redos_users(guid,account_name) VALUES('u2','petrov')")
+    web.close()

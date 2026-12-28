@@ -113,6 +113,11 @@ type diskSerial struct {
 	Serial string `json:"serial"`
 }
 
+type loginEvent struct {
+	User string `json:"user"`
+	At   string `json:"at"`
+}
+
 var boardSerialPath = "/sys/class/dmi/id/board_serial"
 var versionPattern = regexp.MustCompile(`\d+(?:\.\d+)+(?:-\d+)?`)
 
@@ -227,6 +232,161 @@ func collectKeslVersion() string {
 	return parseKeslVersion(out)
 }
 
+func normalizeLogin(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, `\`); i >= 0 {
+		s = s[i+1:]
+	}
+	if i := strings.Index(s, "@"); i > 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+func parseWhoUsers(out string) []string {
+	seen := map[string]bool{}
+	var users []string
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		user := normalizeLogin(fields[0])
+		key := strings.ToLower(user)
+		switch key {
+		case "", "reboot", "shutdown", "wtmp", "btmp", "runlevel", "login":
+			continue
+		}
+		if !seen[key] {
+			seen[key] = true
+			users = append(users, user)
+		}
+	}
+	return users
+}
+
+func parseLoginctlUsers(out string) []string {
+	seen := map[string]bool{}
+	var users []string
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		user := normalizeLogin(fields[2])
+		key := strings.ToLower(user)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		users = append(users, user)
+	}
+	return users
+}
+
+func parseLastUsers(out string) []loginEvent {
+	byUser := map[string]loginEvent{}
+	order := []string{}
+	weekdays := map[string]bool{
+		"Mon": true, "Tue": true, "Wed": true, "Thu": true, "Fri": true, "Sat": true, "Sun": true,
+	}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 9 {
+			continue
+		}
+		user := normalizeLogin(fields[0])
+		key := strings.ToLower(user)
+		switch key {
+		case "", "reboot", "shutdown", "wtmp", "btmp", "runlevel", "login":
+			continue
+		}
+		idx := -1
+		for i := 3; i < len(fields)-5; i++ {
+			if weekdays[fields[i]] {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			continue
+		}
+		stamp := strings.Join(fields[idx:idx+5], " ")
+		var parsed time.Time
+		var err error
+		for _, layout := range []string{"Mon Jan _2 15:04:05 2006", "Mon Jan 2 15:04:05 2006"} {
+			if parsed, err = time.ParseInLocation(layout, stamp, time.Local); err == nil {
+				break
+			}
+		}
+		if err != nil {
+			continue
+		}
+		event := loginEvent{User: user, At: parsed.Format(time.RFC3339)}
+		prev, ok := byUser[key]
+		if !ok {
+			order = append(order, key)
+			byUser[key] = event
+		} else if parsed.After(mustParseTime(prev.At)) {
+			byUser[key] = event
+		}
+	}
+	events := make([]loginEvent, 0, len(order))
+	for _, key := range order {
+		events = append(events, byUser[key])
+	}
+	// Keep the 10 users with the most recent login, newest first.
+	for i := 0; i < len(events); i++ {
+		for j := i + 1; j < len(events); j++ {
+			if mustParseTime(events[j].At).After(mustParseTime(events[i].At)) {
+				events[i], events[j] = events[j], events[i]
+			}
+		}
+	}
+	if len(events) > 10 {
+		events = events[:10]
+	}
+	return events
+}
+
+func mustParseTime(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339, s)
+	return t
+}
+
+func collectCurrentUsers() string {
+	var users []string
+	if out, err := runCommand(3*time.Second, "who"); err == nil {
+		users = parseWhoUsers(out)
+	}
+	if len(users) == 0 {
+		if out, err := runCommand(3*time.Second, "loginctl", "list-sessions", "--no-legend", "--no-pager"); err == nil {
+			users = parseLoginctlUsers(out)
+		}
+	}
+	if users == nil {
+		users = []string{}
+	}
+	b, err := json.Marshal(users)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func collectLastUsers() string {
+	out, err := runCommand(3*time.Second, "last", "-w", "-F", "-n", "100")
+	if err != nil {
+		return "[]"
+	}
+	events := parseLastUsers(out)
+	b, err := json.Marshal(events)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
 func fqdn() string {
 	if out, err := exec.Command("hostname", "-f").Output(); err == nil {
 		if h := strings.TrimSpace(string(out)); h != "" {
@@ -313,6 +473,8 @@ func gatherReport(cfg Config) map[string]string {
 		"disk_serials":       collectDiskSerials(),
 		"klnagent_status":    collectKlnagentStatus(),
 		"kesl_version":       collectKeslVersion(),
+		"current_users":      collectCurrentUsers(),
+		"last_users":         collectLastUsers(),
 	}
 }
 

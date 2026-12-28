@@ -743,6 +743,18 @@ const redosState = r => r.status === 'alive' || r.status === 'online' || r.statu
   ? r.status
   : r.alive ? 'alive' : r.online ? 'online' : 'offline';
 const redosWhen = s => s ? `${ago(s)} · ${new Date(s).toLocaleString()}` : 'never';
+const redosUsers = r => Array.isArray(r.current_users) ? r.current_users : [];
+const redosLastUsers = r => Array.isArray(r.last_users) ? r.last_users : [];
+const redosUserName = u => u.name || u.login || '—';
+const redosUserFull = u => u.name && u.login && u.name.toLowerCase() !== u.login.toLowerCase()
+  ? `${u.name} (${u.login})`
+  : (u.name || u.login || '—');
+function redosUserSummary(r) {
+  const cur = redosUsers(r);
+  if (cur.length) return cur.map(redosUserName).join(', ');
+  const last = redosLastUsers(r)[0];
+  return last ? redosUserName(last) : '';
+}
 
 function redosStatusEl(r) {
   const st = redosState(r);
@@ -783,6 +795,16 @@ function openRedosModal(r) {
         d.name ? h('span', { class: 'rdm-disk-name' }, d.name) : null,
         h('span', { class: 'mono' }, d.serial))))
     : h('span', { class: 'mu' }, '—');
+  const currentUsers = redosUsers(r);
+  const currentEl = currentUsers.length
+    ? h('div', { class: 'rdm-logins' }, currentUsers.map(u => h('div', {}, redosUserFull(u))))
+    : h('span', { class: 'mu' }, '—');
+  const lastUsers = redosLastUsers(r);
+  const lastEl = lastUsers.length
+    ? h('div', { class: 'rdm-logins' }, lastUsers.map(u => h('div', {},
+        h('span', {}, redosUserFull(u)),
+        u.at ? h('span', { class: 'rdm-login-at' }, new Date(u.at).toLocaleString()) : null)))
+    : h('span', { class: 'mu' }, '—');
   const panel = h('div', { class: 'rdm' },
     h('header', { class: 'rdm-head' },
       h('div', { class: 'rdm-id' },
@@ -801,6 +823,8 @@ function openRedosModal(r) {
       row('Machine ID', r.machine_id || '—', !r.machine_id, true),
       row('Last heartbeat', when(r.last_heartbeat), !r.last_heartbeat),
       row('Last reachable', when(r.last_reachable), !r.last_reachable),
+      row('Current users', currentEl, !currentUsers.length),
+      row('Login history', lastEl, !lastUsers.length),
       row('Motherboard serial', r.motherboard_serial || '—', !r.motherboard_serial, true),
       row('Disk serials', disksEl, !disks.length),
       row('KL agent', klnEl),
@@ -825,7 +849,9 @@ async function redosView() {
     const filtered = !q ? list : list.filter(r =>
       [r.dns_name, r.ip, r.hostname, redosState(r), r.os_version, r.agent_version, r.note, r.machine_id,
         r.motherboard_serial, r.klnagent_status, r.kesl_version,
-        ...(Array.isArray(r.disk_serials) ? r.disk_serials.flatMap(d => [d.name, d.serial]) : [])]
+        ...(Array.isArray(r.disk_serials) ? r.disk_serials.flatMap(d => [d.name, d.serial]) : []),
+        ...redosUsers(r).flatMap(u => [u.login, u.name]),
+        ...redosLastUsers(r).flatMap(u => [u.login, u.name])]
         .some(v => String(v ?? '').toLowerCase().includes(q)));
     const alive = filtered.filter(r => redosState(r) === 'alive').length;
     const online = filtered.filter(r => redosState(r) === 'online').length;
@@ -838,24 +864,30 @@ async function redosView() {
       name: r => (r.dns_name || '').toLowerCase(),
       ip: r => r.ip ? ipKey(r.ip) : null,
       hostname: r => (r.hostname || '').toLowerCase() || null,
+      user: r => redosUserSummary(r).toLowerCase() || null,
       status: r => redosRank[redosState(r)],
       os: r => r.os_version || null,
     });
-    const rows = ordered.map(r => [
-      h('td', {}, r.dns_name),
-      h('td', {},
-        h('span', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
-        r.ip_conflict ? h('div', { class: 'sub-line wa-tx' }, 'IP conflict') : null),
-      h('td', { class: r.hostname ? '' : 'mu' }, r.hostname || '—'),
-      h('td', {}, redosStatusEl(r)),
-      h('td', { class: r.os_version ? '' : 'mu' }, r.os_version || '—'),
-    ]);
+    const rows = ordered.map(r => {
+      const user = redosUserSummary(r);
+      return [
+        h('td', {}, r.dns_name),
+        h('td', {},
+          h('span', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
+          r.ip_conflict ? h('div', { class: 'sub-line wa-tx' }, 'IP conflict') : null),
+        h('td', { class: r.hostname ? '' : 'mu' }, r.hostname || '—'),
+        h('td', { class: user ? '' : 'mu' }, user || '—'),
+        h('td', {}, redosStatusEl(r)),
+        h('td', { class: r.os_version ? '' : 'mu' }, r.os_version || '—'),
+      ];
+    });
     const headers = [
-      sortHeader('redos', 'name', 'DNS name', '26%'),
-      sortHeader('redos', 'ip', 'IP', '20%'),
-      sortHeader('redos', 'hostname', 'Hostname', '24%'),
-      sortHeader('redos', 'status', 'Status', '14%'),
-      sortHeader('redos', 'os', 'OS version', '16%'),
+      sortHeader('redos', 'name', 'DNS name', '20%'),
+      sortHeader('redos', 'ip', 'IP', '15%'),
+      sortHeader('redos', 'hostname', 'Hostname', '18%'),
+      sortHeader('redos', 'user', 'User', '22%'),
+      sortHeader('redos', 'status', 'Status', '11%'),
+      sortHeader('redos', 'os', 'OS version', '14%'),
     ];
     const body = ordered.length
       ? table(headers, rows, { onRow: i => openRedosModal(ordered[i]) })
@@ -865,7 +897,7 @@ async function redosView() {
     listBox.replaceChildren(body);
   };
 
-  const search = h('input', { class: 'inp search', type: 'search', placeholder: 'Search name, IP, OS, agent, or note', 'aria-label': 'Search', value: redosQ });
+  const search = h('input', { class: 'inp search', type: 'search', placeholder: 'Search name, IP, user, OS, agent, or note', 'aria-label': 'Search', value: redosQ });
   search.addEventListener('input', () => {
     redosQ = search.value;
     renderList();

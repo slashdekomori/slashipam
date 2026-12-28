@@ -114,6 +114,27 @@ def extract_devices(rows: list[dict]) -> list[tuple[str, str, str | None]]:
     return out
 
 
+def fetch_users(cfg: Config, login_fn=login, fetch_fn=rc.fetch_all_computers) -> list[tuple[str, str, str, str]]:
+    tok = login_fn(cfg.base_url, cfg.username, cfg.password, cfg.http_timeout)
+    rows = fetch_fn(cfg.base_url, tok["accessToken"], cfg.http_timeout,
+                    refresh_token=tok.get("refreshToken") or None, strict=True, req="user")
+    return extract_users(rows)
+
+
+def extract_users(rows: list[dict]) -> list[tuple[str, str, str, str]]:
+    """Turn API rows into (guid, account_name, display_name, upn) rows."""
+    by_guid = {}
+    for r in rows:
+        account = str(r.get("sAMAccountName") or "").strip()
+        if not account:
+            continue
+        display = str(r.get("displayName") or r.get("cn") or r.get("name") or account).strip()
+        upn = str(r.get("userPrincipalName") or "").strip()
+        guid = str(r.get("objectGUID") or r.get("dn") or account).strip()
+        by_guid[guid] = (guid, account, display, upn)
+    return list(by_guid.values())
+
+
 # ---------------------------------------------------------------- DNS
 def _encode_name(name: str) -> bytes:
     parts = []
@@ -204,11 +225,15 @@ def last_host_count(c: psycopg.Connection) -> int:
     return int(r["host_count"]) if r else 0
 
 
-def write_success(c: psycopg.Connection, devices: list[tuple[str, str, str | None]], ts: datetime) -> None:
+def write_success(c: psycopg.Connection, devices: list[tuple[str, str, str | None]],
+                  users: list[tuple[str, str, str, str]], ts: datetime) -> None:
     with c.transaction():
         c.execute("DELETE FROM redos_devices")
         with c.cursor() as cur:
             cur.executemany("INSERT INTO redos_devices(guid,dns_name,ip) VALUES(%s,%s,%s)", devices)
+        c.execute("DELETE FROM redos_users")
+        with c.cursor() as cur:
+            cur.executemany("INSERT INTO redos_users(guid,account_name,display_name,upn) VALUES(%s,%s,%s,%s)", users)
         c.execute("""INSERT INTO redos_export_status(id,last_ok_at,host_count,last_attempt_at,last_error)
             VALUES(1,%s,%s,%s,'')
             ON CONFLICT(id) DO UPDATE SET last_ok_at=excluded.last_ok_at,
@@ -225,7 +250,8 @@ def write_failure(c: psycopg.Connection, ts: datetime, error: str) -> None:
 
 
 # ---------------------------------------------------------------- run
-def run_once(cfg: Config, fetch_fn=fetch_devices, resolve_fn=resolve_all) -> bool:
+def run_once(cfg: Config, fetch_fn=fetch_devices, fetch_users_fn=fetch_users,
+             resolve_fn=resolve_all) -> bool:
     ts = now_dt()
     stamp = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
     c = connect(cfg.database_url)
@@ -233,15 +259,18 @@ def run_once(cfg: Config, fetch_fn=fetch_devices, resolve_fn=resolve_all) -> boo
         devices = fetch_fn(cfg)
         if not devices:
             raise ExportError("no valid hosts returned")
+        users = fetch_users_fn(cfg)
+        if not users:
+            raise ExportError("no valid users returned")
         prev = last_host_count(c)
         if prev and len(devices) < prev * cfg.min_ratio:
             raise ExportError(f"only {len(devices)} hosts returned; last good run had {prev} "
                               f"(below MIN_HOST_RATIO={cfg.min_ratio})")
         ips = resolve_fn([d[1] for d in devices], cfg.dns_server, cfg.dns_timeout, cfg.dns_workers)
         rows = [(guid, host, ips.get(host)) for guid, host, _ in devices]
-        write_success(c, rows, ts)
+        write_success(c, rows, users, ts)
         resolved = sum(1 for r in rows if r[2])
-        print(f"[{stamp}] exported {len(rows)} devices ({resolved} resolved)", flush=True)
+        print(f"[{stamp}] exported {len(rows)} devices ({resolved} resolved) and {len(users)} users", flush=True)
         return True
     except Exception as e:  # noqa: BLE001
         try:

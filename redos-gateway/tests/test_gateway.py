@@ -93,6 +93,8 @@ def test_report_stores_new_hardware_and_software_fields(api, auth, gateway_url):
         "disk_serials": '[{"name":"sda","serial":"A127"}]',
         "klnagent_status": "active",
         "kesl_version": "12.2.0-2412",
+        "current_users": '["ivanov","слепокуров"]',
+        "last_users": '[{"user":"ivanov","at":"2026-12-28T09:10:00+03:00"}]',
     }
     assert api.post("/report", json=body, headers=auth).json()["logged"] is True
     rep = rows(gateway_url, "SELECT * FROM redos_reports")[0]
@@ -100,6 +102,8 @@ def test_report_stores_new_hardware_and_software_fields(api, auth, gateway_url):
     assert rep["disk_serials"] == '[{"name":"sda","serial":"A127"}]'
     assert rep["klnagent_status"] == "active"
     assert rep["kesl_version"] == "12.2.0-2412"
+    assert rep["current_users"] == '["ivanov","слепокуров"]'
+    assert rep["last_users"] == '[{"user":"ivanov","at":"2026-12-28T09:10:00+03:00"}]'
     # unchanged report is not logged; a changed field is
     assert api.post("/report", json=body, headers=auth).json()["logged"] is False
     changed = {**body, "kesl_version": "12.3.0-1000"}

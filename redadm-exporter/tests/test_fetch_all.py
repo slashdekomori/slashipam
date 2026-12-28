@@ -33,7 +33,7 @@ class FakeAPI:
         self.paged = paged
         self.calls: list[tuple[int, int]] = []
 
-    def __call__(self, base_url, token, page_size, timeout, page=1):
+    def __call__(self, base_url, token, page_size, timeout, page=1, req="computer"):
         self.calls.append((page_size, page))
         eff = page_size if self.cap is None else min(page_size, self.cap)
         start = (page - 1) * eff if (self.paged and page > 1) else 0
@@ -118,7 +118,7 @@ class FetchAllTests(unittest.TestCase):
     def test_token_refreshed_on_401(self):
         calls = {"n": 0}
 
-        def flaky(base_url, token, page_size, timeout, page=1):
+        def flaky(base_url, token, page_size, timeout, page=1, req="computer"):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise urllib.error.HTTPError(base_url, 401, "Unauthorized", {}, None)

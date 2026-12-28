@@ -21,10 +21,13 @@ LIMITS = {
     "disk_serials": 2048,
     "klnagent_status": 32,
     "kesl_version": 64,
+    "current_users": 1024,
+    "last_users": 4096,
 }
 REPORT_FIELDS = (
     "hostname", "ip", "mac", "os_version", "agent_version", "note",
     "motherboard_serial", "disk_serials", "klnagent_status", "kesl_version",
+    "current_users", "last_users",
 )
 
 def connect():

@@ -399,11 +399,76 @@ def parse_disk_serials(value):
             out.append({"name": "", "serial": item.strip()})
     return out
 
+def norm_login(value):
+    s = (value or "").strip()
+    if "\\" in s:
+        s = s.rsplit("\\", 1)[-1]
+    if "@" in s:
+        s = s.split("@", 1)[0]
+    return s.strip().lower()
+
+def parse_user_logins(value):
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out, seen = [], set()
+    for item in data:
+        login = str(item.get("user") or item.get("login") or "").strip() if isinstance(item, dict) else str(item).strip()
+        key = norm_login(login)
+        if login and key not in seen:
+            seen.add(key)
+            out.append(login)
+    return out
+
+def parse_login_history(value):
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out, seen, _ = [], set(), set()
+    for item in data:
+        if isinstance(item, dict):
+            login = str(item.get("user") or item.get("login") or "").strip()
+            at = str(item.get("at") or "").strip()
+        else:
+            login, at = str(item).strip(), ""
+        key = norm_login(login)
+        if login and key not in seen:
+            seen.add(key)
+            out.append({"login": login, "at": at})
+    return out[:10]
+
 @app.get("/api/redos")
 def list_redos(c=DB):
     if not table_exists(c, "redos_devices"):
         return []
     devices = [dict(r) for r in c.execute("SELECT dns_name, ip FROM redos_devices ORDER BY lower(dns_name)")]
+
+    user_names = {}
+    if table_exists(c, "redos_users"):
+        for u in c.execute("SELECT account_name, display_name, upn FROM redos_users"):
+            display = (u["display_name"] or "").strip()
+            if not display:
+                continue
+            for value in (u["account_name"], u["upn"]):
+                key = norm_login(value)
+                if key and key not in user_names:
+                    user_names[key] = display
+
+    def public_user(login, at=None):
+        row = {"login": login, "name": user_names.get(norm_login(login), "")}
+        if at is not None:
+            row["at"] = at
+        return row
 
     reports_by_host = {}
     if table_exists(c, "redos_reports"):
@@ -462,6 +527,8 @@ def list_redos(c=DB):
             "disk_serials": parse_disk_serials(rep.get("disk_serials")) if rep else [],
             "klnagent_status": (rep.get("klnagent_status") or "") if rep else "",
             "kesl_version": (rep.get("kesl_version") or "") if rep else "",
+            "current_users": [public_user(login) for login in parse_user_logins(rep.get("current_users"))] if rep else [],
+            "last_users": [public_user(e["login"], e["at"]) for e in parse_login_history(rep.get("last_users"))] if rep else [],
             "machine_id": machine_id,
             "ip_conflict": conflict,
         })
