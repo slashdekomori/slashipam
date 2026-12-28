@@ -12,13 +12,13 @@ dark.addEventListener('change', () => {
 });
 
 document.addEventListener('click', e => {
-  if (!e.target.closest('.col-picker')) {
-    document.querySelectorAll('.col-picker[open]').forEach(d => d.removeAttribute('open'));
+  if (!e.target.closest('.col-picker, .refresh-picker, .about')) {
+    document.querySelectorAll('.col-picker[open], .refresh-picker[open], .about[open]').forEach(d => d.removeAttribute('open'));
   }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    document.querySelectorAll('.col-picker[open]').forEach(d => d.removeAttribute('open'));
+    document.querySelectorAll('.col-picker[open], .refresh-picker[open], .about[open]').forEach(d => d.removeAttribute('open'));
   }
 });
 
@@ -847,6 +847,34 @@ function saveRedosCols() {
     localStorage.setItem('ipam-redos-columns', JSON.stringify(REDOS_COLUMNS.filter(c => redosCols.has(c.key)).map(c => c.key)));
   } catch {}
 }
+const REDOS_REFRESH_DEFAULT = 5;
+const REDOS_REFRESH_MIN = 1;
+const REDOS_REFRESH_MAX = 3600;
+function loadRedosRefresh() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('ipam-redos-refresh') || 'null');
+    if (saved && typeof saved === 'object') {
+      const seconds = Number(saved.seconds);
+      return {
+        enabled: saved.enabled !== false,
+        seconds: Number.isInteger(seconds) && seconds >= REDOS_REFRESH_MIN && seconds <= REDOS_REFRESH_MAX
+          ? seconds : REDOS_REFRESH_DEFAULT,
+      };
+    }
+  } catch {}
+  return { enabled: true, seconds: REDOS_REFRESH_DEFAULT };
+}
+let redosRefresh = loadRedosRefresh();
+let redosRefreshTimer = null;
+function saveRedosRefresh() {
+  try { localStorage.setItem('ipam-redos-refresh', JSON.stringify(redosRefresh)); } catch {}
+}
+function clearRedosRefreshTimer() {
+  if (redosRefreshTimer) {
+    clearTimeout(redosRefreshTimer);
+    redosRefreshTimer = null;
+  }
+}
 
 function redosStatusEl(r) {
   const st = redosState(r);
@@ -932,9 +960,29 @@ function openRedosModal(r) {
 }
 
 async function redosView() {
-  const list = await api('/redos');
+  const mySeq = routeSeq;
+  let list = await api('/redos');
   const sub = h('p', { class: 'page-sub' });
   const listBox = h('div', { class: 'list-col' });
+  const refreshList = async (silent = true) => {
+    try {
+      const next = await api('/redos');
+      if (mySeq !== routeSeq) return;
+      list = next;
+      renderList();
+    } catch (e) {
+      if (!silent && mySeq === routeSeq) toast('Refresh failed: ' + e.message);
+    }
+  };
+  const scheduleRefresh = () => {
+    clearRedosRefreshTimer();
+    if (!redosRefresh.enabled || mySeq !== routeSeq) return;
+    redosRefreshTimer = setTimeout(async () => {
+      redosRefreshTimer = null;
+      await refreshList(true);
+      if (mySeq === routeSeq) scheduleRefresh();
+    }, redosRefresh.seconds * 1000);
+  };
 
   const renderList = () => {
     const q = redosQ.trim().toLowerCase();
@@ -971,6 +1019,50 @@ async function redosView() {
     redosQ = search.value;
     renderList();
   });
+
+  const autoState = h('span', { class: 'refresh-state' });
+  const autoToggle = h('input', { type: 'checkbox' });
+  autoToggle.addEventListener('change', () => {
+    redosRefresh.enabled = autoToggle.checked;
+    saveRedosRefresh();
+    syncAutoPicker();
+    scheduleRefresh();
+  });
+  const autoSeconds = h('input', { type: 'number', min: REDOS_REFRESH_MIN, max: REDOS_REFRESH_MAX, step: 1, inputmode: 'numeric' });
+  autoSeconds.addEventListener('change', () => {
+    const value = Number(autoSeconds.value);
+    if (!Number.isInteger(value) || value < REDOS_REFRESH_MIN || value > REDOS_REFRESH_MAX) {
+      autoSeconds.value = String(redosRefresh.seconds);
+      return;
+    }
+    redosRefresh.seconds = value;
+    saveRedosRefresh();
+    syncAutoPicker();
+    scheduleRefresh();
+  });
+  function syncAutoPicker() {
+    autoState.textContent = redosRefresh.enabled ? `${redosRefresh.seconds}s` : 'off';
+    autoToggle.checked = redosRefresh.enabled;
+    autoSeconds.value = String(redosRefresh.seconds);
+    autoSeconds.disabled = !redosRefresh.enabled;
+  }
+  const refreshPicker = h('details', { class: 'refresh-picker' },
+    h('summary', { class: 'btn2 refresh-btn' },
+      h('svg', { class: 'refresh-icon', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+        h('path', { d: 'M21 12a9 9 0 1 1-2.64-6.36' }),
+        h('path', { d: 'M21 3v6h-6' })),
+      'Auto ', autoState),
+    h('div', { class: 'refresh-pop' },
+      h('div', { class: 'refresh-title' }, 'Auto refresh'),
+      h('div', { class: 'refresh-row' },
+        h('label', { class: 'refresh-toggle' },
+          autoToggle, h('span', { class: 'tr' }), h('span', {}, 'Enabled'))),
+      h('label', { class: 'refresh-row refresh-field' },
+        h('span', { class: 'refresh-label' }, 'Every'),
+        h('span', { class: 'refresh-unit' }, autoSeconds, h('span', {}, 'seconds'))),
+      h('div', { class: 'refresh-foot' },
+        h('button', { type: 'button', class: 'refresh-now', onclick: () => refreshList(false) }, 'Refresh now'))));
+  syncAutoPicker();
 
   const colCount = h('span', { class: 'col-count' });
   const colRows = REDOS_COLUMNS.map(c => {
@@ -1031,16 +1123,19 @@ async function redosView() {
       h('div', { class: 'search-wrap' },
         h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('circle', { cx: '11', cy: '11', r: '7' }), h('path', { d: 'm20 20-3.5-3.5' })),
         search),
+      refreshPicker,
       colPicker));
 
   render(head, listBox);
   renderList();
+  scheduleRefresh();
 }
 
 /* ---------- router ---------- */
 let routeSeq = 0;
 async function route() {
   const seq = ++routeSeq;
+  clearRedosRefreshTimer();
   const [p, id] = location.hash.slice(2).split('/');
   const active = p === 'devices' || p === 'device' ? 'devices' : p === 'redos' ? 'redos' : '';
   document.querySelectorAll('.nav a[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === active));
