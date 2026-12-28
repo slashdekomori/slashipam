@@ -972,9 +972,9 @@ async function redosView() {
     renderList();
   });
 
-  const colCount = h('span', { class: 'badge' });
+  const colCount = h('span', { class: 'col-count' });
   const colRows = REDOS_COLUMNS.map(c => {
-    const box = h('input', { type: 'checkbox' });
+    const box = h('input', { type: 'checkbox', class: 'col-check' });
     box.addEventListener('change', () => {
       if (box.checked) {
         redosCols.add(c.key);
@@ -988,7 +988,10 @@ async function redosView() {
       syncColPicker();
       renderList();
     });
-    const row = h('label', { class: 'col-opt' }, box, c.label);
+    const mark = h('span', { class: 'col-box', 'aria-hidden': 'true' },
+      h('svg', { viewBox: '0 0 12 12', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+        h('path', { d: 'M2.5 6.2 5 8.6 9.5 3.6' })));
+    const row = h('label', { class: 'col-opt' }, box, mark, h('span', { class: 'col-opt-label' }, c.label));
     return { key: c.key, box, row };
   });
   function syncColPicker() {
@@ -1000,7 +1003,11 @@ async function redosView() {
     }
   }
   const colPicker = h('details', { class: 'col-picker' },
-    h('summary', { class: 'btn2 col-btn' }, h('span', { 'aria-hidden': 'true' }, '▦'), 'Columns ', colCount),
+    h('summary', { class: 'btn2 col-btn' },
+      h('svg', { class: 'col-icon', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+        h('rect', { x: 3, y: 3, width: 18, height: 18, rx: 2 }),
+        h('path', { d: 'M9 3v18M15 3v18' })),
+      'Columns ', colCount),
     h('div', { class: 'col-pop' },
       h('div', { class: 'col-pop-title' }, 'Visible columns'),
       h('div', { class: 'col-list' }, colRows.map(r => r.row)),
