@@ -1,4 +1,4 @@
-import base64, os
+import os
 import uuid
 
 import psycopg
@@ -35,8 +35,10 @@ def api(monkeypatch):
     try:
         from app import db, main
         db.migrate()
-        token = base64.b64encode(b"test:test-pass").decode()
-        yield TestClient(main.app, headers={"Authorization": "Basic " + token})
+        client = TestClient(main.app)
+        r = client.post("/login", data={"username": "test", "password": "test-pass"}, follow_redirects=False)
+        assert r.status_code == 303
+        yield client
     finally:
         admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         admin.close()

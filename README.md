@@ -143,7 +143,8 @@ If a PC is unreachable on its IP, the playbook queues it for a second pass using
 - **M2 fixture**: `scanner/tests/fixtures/arp-scan-sample.txt` is hand-written. Replace it with your own capture
   (`sudo arp-scan --interface=eth0 --plain --localnet > scanner/tests/fixtures/arp-scan-real.txt`) and add a test for it.
   The parser test picks up the first `arp-scan*.txt` alphabetically, so rename or adjust if you keep both.
-- Auth on the UI/API is one HTTP Basic user configured by `SLASIPAM_USER` and `SLASIPAM_PASSWORD`
-  in `.env`; both must be set or requests fail with 503. Basic credentials are encrypted in transit
-  when served through Traefik HTTPS; keep direct HTTP access on localhost only.
+- Auth on the UI/API is one login form user configured by `SLASIPAM_USER` and `SLASIPAM_PASSWORD`
+  in `.env`; both must be set or requests fail with 503. Login sets an HttpOnly signed session
+  cookie (30 days), and the form uses standard `autocomplete` attributes so password managers can
+  fill and save it. Serve through Traefik HTTPS; keep direct HTTP access on localhost only.
 - Not in 0.1: states, events, users, audit log, `device_macs`.

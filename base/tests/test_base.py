@@ -1,4 +1,3 @@
-import base64
 from datetime import datetime, timedelta, timezone
 import pytest
 
@@ -25,17 +24,24 @@ def seed_run(api, sid, hosts, ok=True, error=""):
     c.close()
 
 
-def test_http_basic_auth(api, monkeypatch):
+def test_login_form_and_session_auth(api, monkeypatch):
     from app import main
     from fastapi.testclient import TestClient
     unauth = TestClient(main.app)
-    for path in ("/api/subnets", "/"):
-        r = unauth.get(path)
-        assert r.status_code == 401
-        assert r.headers["www-authenticate"].startswith("Basic ")
-    assert TestClient(main.app, headers={"Authorization": "Basic " + base64.b64encode(b"test:wrong").decode()}).get("/api/subnets").status_code == 401
-    assert TestClient(main.app, headers={"Authorization": "Basic " + base64.b64encode(b"test:test-pass").decode()}).get("/api/subnets").status_code == 200
+    assert unauth.get("/api/subnets").status_code == 401
+    r = unauth.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/login"
+    page = unauth.get("/login")
+    assert page.status_code == 200
+    assert 'autocomplete="username"' in page.text and 'autocomplete="current-password"' in page.text
+    assert unauth.post("/login", data={"username": "test", "password": "wrong"}, follow_redirects=False).status_code == 401
+    good = TestClient(main.app)
+    r = good.post("/login", data={"username": "test", "password": "test-pass"}, follow_redirects=False)
+    assert r.status_code == 303 and "httponly" in r.headers["set-cookie"].lower()
+    assert good.get("/api/subnets").status_code == 200
     assert api.get("/api/subnets").status_code == 200
+    assert good.post("/logout", follow_redirects=False).status_code == 303
+    assert good.get("/api/subnets").status_code == 401
     monkeypatch.delenv("SLASIPAM_PASSWORD", raising=False)
     assert unauth.get("/api/subnets").status_code == 503
 

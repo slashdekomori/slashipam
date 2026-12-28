@@ -37,6 +37,10 @@ const h = (t, a = {}, ...k) => {
 
 async function api(path, opts = {}) {
   const r = await fetch('/api' + path, { headers: { 'Content-Type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (r.status === 401) {
+    location.href = '/login';
+    throw new Error('authentication required');
+  }
   if (r.status === 204) return null;
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(typeof j.detail === 'string' ? j.detail : (j.detail || []).map(d => d.msg).join('; ') || r.statusText);
@@ -586,6 +590,13 @@ function openAboutModal() {
       row('Contact', h('a', { href: 'https://t.me/slashdekomori', target: '_blank', rel: 'noopener noreferrer' }, 't.me/slashdekomori')),
       row('Website', h('a', { href: 'https://dekomori.cc', target: '_blank', rel: 'noopener noreferrer' }, 'https://dekomori.cc'))),
     h('div', { class: 'rdm-actions' },
+      h('button', {
+        class: 'btn2', type: 'button',
+        onclick: async () => {
+          try { await fetch('/logout', { method: 'POST' }); } catch {}
+          location.href = '/login';
+        },
+      }, 'Log out'),
       h('button', { class: 'btn2', type: 'button', onclick: () => dlg.close() }, 'Close'))), 'rdm-dialog');
   return dlg;
 }

@@ -1,11 +1,11 @@
-import base64, binascii, csv, hmac, io, ipaddress, json, os, re
+import base64, csv, hashlib, hmac, html, io, ipaddress, json, os, re, time, urllib.parse
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 import psycopg
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -20,28 +20,137 @@ async def lifespan(_):
 
 app = FastAPI(title="Minimal IPAM", version="0.1.0", lifespan=lifespan)
 
+SESSION_COOKIE = "slashipam_session"
+SESSION_MAX_AGE = 30 * 24 * 60 * 60
+AUTH_PATHS = {"/login", "/logout"}
+
+def _auth_settings():
+    return os.environ.get("SLASIPAM_USER", ""), os.environ.get("SLASIPAM_PASSWORD", "")
+
+def _is_https(request: Request):
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return proto == "https" or request.url.scheme == "https"
+
+def _session_secret(user, password):
+    return hashlib.sha256(f"slashipam-session-v1:{user}:{password}".encode()).digest()
+
+def _make_session(user, password):
+    payload = base64.urlsafe_b64encode(f"{user}\0{int(time.time())}".encode()).decode().rstrip("=")
+    sig = hmac.new(_session_secret(user, password), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+def _valid_session(request: Request, user, password):
+    token = request.cookies.get(SESSION_COOKIE, "")
+    if not token or "." not in token:
+        return False
+    payload, sig = token.rsplit(".", 1)
+    expected = hmac.new(_session_secret(user, password), payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return False
+    try:
+        decoded = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8")
+        stored_user, ts = decoded.split("\0", 1)
+        ts = int(ts)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return stored_user == user and 0 <= int(time.time()) - ts <= SESSION_MAX_AGE
+
+def _login_page(error="", username=""):
+    err_box = f'<div class="err" role="alert">{html.escape(error)}</div>' if error else ""
+    value = html.escape(username, quote=True)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#161616">
+<title>slashipam</title>
+<script>try{{if(localStorage.getItem('ipam-theme')==='light')document.documentElement.classList.add('light')}}catch(e){{}}</script>
+<style>
+:root{{color-scheme:dark;--bg:#161616;--sf:#1c1c1c;--bd:rgba(255,255,255,.075);--tx:#e6e6e6;--tx2:#a1a1a1;--mu:#8c8c8c;--input-bg:#161616;--focus:#a1a1a1;--er:#e4573d;--er-soft:rgba(228,87,61,.14)}}
+html.light{{color-scheme:light;--bg:#f4f3f0;--sf:#fcfbf9;--bd:rgba(28,28,28,.09);--tx:#1e1d1b;--tx2:#595752;--mu:#68655f;--input-bg:#ffffff;--focus:#595752;--er:#c2412b;--er-soft:#f9e8e4}}
+*{{box-sizing:border-box}}
+body{{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--tx);font:14px/1.5 Inter,sans-serif;text-transform:lowercase}}
+.card{{width:min(380px,calc(100vw - 32px));padding:24px;background:var(--sf);border:1px solid var(--bd);border-radius:16px;display:flex;flex-direction:column;gap:20px;box-shadow:0 20px 60px rgba(0,0,0,.18)}}
+.brand{{font-size:16px;font-weight:500;color:var(--tx2)}}
+h1{{margin:0;font-size:24px;line-height:1.15;font-weight:500;letter-spacing:-.01em}}
+form{{display:flex;flex-direction:column;gap:16px}}
+label{{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:500;color:var(--tx2)}}
+input{{width:100%;height:40px;min-height:40px;padding:0 12px;background:var(--input-bg);border:1px solid var(--bd);border-radius:8px;color:var(--tx);font:14px Inter,sans-serif}}
+input:hover{{border-color:rgba(127,127,127,.35)}}
+input:focus{{outline:2px solid var(--focus);outline-offset:1px;border-color:var(--focus)}}
+button{{height:40px;min-height:40px;border-radius:8px;border:1px solid var(--tx);background:var(--tx);color:var(--bg);font:500 14px Inter,sans-serif;cursor:pointer;transition:background-color .15s cubic-bezier(.22,1,.36,1),border-color .15s cubic-bezier(.22,1,.36,1)}}
+button:hover{{background:var(--bg);color:var(--tx)}}
+.err{{padding:8px 12px;border:1px solid var(--er);border-radius:8px;background:var(--er-soft);color:var(--er);font-size:13px}}
+</style>
+</head>
+<body>
+<main class="card">
+<div class="brand">slashipam</div>
+<h1>sign in</h1>
+{err_box}
+<form method="post" action="/login" autocomplete="on">
+<label for="username">username
+<input id="username" name="username" type="text" value="{value}" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+</label>
+<label for="password">password
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+</label>
+<button type="submit">sign in</button>
+</form>
+</main>
+</body>
+</html>"""
+
 @app.middleware("http")
-async def basic_auth(request: Request, call_next):
-    expected_user = os.environ.get("SLASIPAM_USER", "")
-    expected_password = os.environ.get("SLASIPAM_PASSWORD", "")
+async def session_auth(request: Request, call_next):
+    expected_user, expected_password = _auth_settings()
     if not expected_user or not expected_password:
         return Response("authentication is not configured", status_code=503, media_type="text/plain")
-    header = request.headers.get("authorization", "")
-    scheme, _, encoded = header.partition(" ")
-    if scheme.lower() == "basic" and encoded:
-        try:
-            decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
-        except (binascii.Error, UnicodeDecodeError):
-            decoded = ""
-        user, sep, password = decoded.partition(":")
-        if sep and hmac.compare_digest(user.encode(), expected_user.encode()) and hmac.compare_digest(password.encode(), expected_password.encode()):
-            return await call_next(request)
-    return Response(
-        "authentication required",
-        status_code=401,
-        media_type="text/plain",
-        headers={"WWW-Authenticate": 'Basic realm="slashipam", charset="UTF-8"'},
+    if request.url.path in AUTH_PATHS:
+        return await call_next(request)
+    if _valid_session(request, expected_user, expected_password):
+        return await call_next(request)
+    if request.url.path.startswith("/api/"):
+        return JSONResponse({"detail": "authentication required"}, status_code=401)
+    return RedirectResponse("/login", status_code=303)
+
+@app.get("/login")
+def login_page(request: Request):
+    expected_user, expected_password = _auth_settings()
+    if not expected_user or not expected_password:
+        return Response("authentication is not configured", status_code=503, media_type="text/plain")
+    if _valid_session(request, expected_user, expected_password):
+        return RedirectResponse("/", status_code=303)
+    return HTMLResponse(_login_page())
+
+@app.post("/login")
+async def login_submit(request: Request):
+    expected_user, expected_password = _auth_settings()
+    if not expected_user or not expected_password:
+        return Response("authentication is not configured", status_code=503, media_type="text/plain")
+    body = await request.body()
+    form = urllib.parse.parse_qs(body.decode("utf-8", "replace"))
+    username = form.get("username", [""])[0]
+    password = form.get("password", [""])[0]
+    if hmac.compare_digest(username.encode(), expected_user.encode()) and hmac.compare_digest(password.encode(), expected_password.encode()):
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie(
+            SESSION_COOKIE, _make_session(expected_user, expected_password),
+            max_age=SESSION_MAX_AGE, httponly=True, samesite="lax",
+            secure=_is_https(request), path="/",
+        )
+        return response
+    return HTMLResponse(_login_page("invalid username or password", username), status_code=401)
+
+@app.post("/logout")
+def logout(request: Request):
+    response = RedirectResponse("/login", status_code=303)
+    response.set_cookie(
+        SESSION_COOKIE, "", max_age=0, httponly=True, samesite="lax",
+        secure=_is_https(request), path="/",
     )
+    return response
 
 # ---------- helpers ----------
 def now(dt=None):
