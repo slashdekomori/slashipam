@@ -124,6 +124,7 @@ services:
     image: slashipam-redos-controller:dev
     container_name: slashipam-dev-redos-controller
     restart: unless-stopped
+    init: true
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
