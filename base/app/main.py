@@ -1,4 +1,4 @@
-import csv, io, ipaddress, json, os, re
+import base64, binascii, csv, hmac, io, ipaddress, json, os, re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -19,6 +19,29 @@ async def lifespan(_):
 
 
 app = FastAPI(title="Minimal IPAM", version="0.1.0", lifespan=lifespan)
+
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    expected_user = os.environ.get("SLASIPAM_USER", "")
+    expected_password = os.environ.get("SLASIPAM_PASSWORD", "")
+    if not expected_user or not expected_password:
+        return Response("authentication is not configured", status_code=503, media_type="text/plain")
+    header = request.headers.get("authorization", "")
+    scheme, _, encoded = header.partition(" ")
+    if scheme.lower() == "basic" and encoded:
+        try:
+            decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            decoded = ""
+        user, sep, password = decoded.partition(":")
+        if sep and hmac.compare_digest(user.encode(), expected_user.encode()) and hmac.compare_digest(password.encode(), expected_password.encode()):
+            return await call_next(request)
+    return Response(
+        "authentication required",
+        status_code=401,
+        media_type="text/plain",
+        headers={"WWW-Authenticate": 'Basic realm="slashipam", charset="UTF-8"'},
+    )
 
 # ---------- helpers ----------
 def now(dt=None):

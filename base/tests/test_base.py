@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime, timedelta, timezone
 import pytest
 
@@ -22,6 +23,21 @@ def seed_run(api, sid, hosts, ok=True, error=""):
         c.execute("INSERT INTO runs(id,subnet_id,started_at,duration_ms,ok,error,host_count) VALUES(%s,%s,%s,%s,%s,%s,%s)",
                   (f"seed-{ts.isoformat()}-{sid}", sid, ts, 10, ok, error, len(hosts) if ok else 0))
     c.close()
+
+
+def test_http_basic_auth(api, monkeypatch):
+    from app import main
+    from fastapi.testclient import TestClient
+    unauth = TestClient(main.app)
+    for path in ("/api/subnets", "/"):
+        r = unauth.get(path)
+        assert r.status_code == 401
+        assert r.headers["www-authenticate"].startswith("Basic ")
+    assert TestClient(main.app, headers={"Authorization": "Basic " + base64.b64encode(b"test:wrong").decode()}).get("/api/subnets").status_code == 401
+    assert TestClient(main.app, headers={"Authorization": "Basic " + base64.b64encode(b"test:test-pass").decode()}).get("/api/subnets").status_code == 200
+    assert api.get("/api/subnets").status_code == 200
+    monkeypatch.delenv("SLASIPAM_PASSWORD", raising=False)
+    assert unauth.get("/api/subnets").status_code == 503
 
 
 def test_redos_empty_when_table_missing(api):

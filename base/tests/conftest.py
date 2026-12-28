@@ -1,4 +1,4 @@
-import os
+import base64, os
 import uuid
 
 import psycopg
@@ -28,12 +28,15 @@ def api(monkeypatch):
     url = make_conninfo(**{**params, "dbname": name})
     monkeypatch.setenv("DATABASE_URL", url)
     monkeypatch.setenv("MIGRATION_DATABASE_URL", url)
+    monkeypatch.setenv("SLASIPAM_USER", "test")
+    monkeypatch.setenv("SLASIPAM_PASSWORD", "test-pass")
     for k, v in ROLE_PASSWORDS.items():
         monkeypatch.setenv(k, v)
     try:
         from app import db, main
         db.migrate()
-        yield TestClient(main.app)
+        token = base64.b64encode(b"test:test-pass").decode()
+        yield TestClient(main.app, headers={"Authorization": "Basic " + token})
     finally:
         admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         admin.close()
