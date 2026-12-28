@@ -6,6 +6,7 @@
 - name: Deploy redos-agent
   hosts: redos_agents
   gather_facts: false
+  strategy: free
   any_errors_fatal: false
   roles:
     - redos_agent
@@ -13,6 +14,7 @@
 - name: Deploy redos-agent via DNS fallback
   hosts: redos_agents_dns
   gather_facts: false
+  strategy: free
   any_errors_fatal: false
   vars:
     redos_agent_fallback_pass: true
