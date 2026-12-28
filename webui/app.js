@@ -12,13 +12,13 @@ dark.addEventListener('change', () => {
 });
 
 document.addEventListener('click', e => {
-  if (!e.target.closest('.col-picker, .refresh-picker, .about')) {
-    document.querySelectorAll('.col-picker[open], .refresh-picker[open], .about[open]').forEach(d => d.removeAttribute('open'));
+  if (!e.target.closest('.col-picker, .refresh-picker')) {
+    document.querySelectorAll('.col-picker[open], .refresh-picker[open]').forEach(d => d.removeAttribute('open'));
   }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    document.querySelectorAll('.col-picker[open], .refresh-picker[open], .about[open]').forEach(d => d.removeAttribute('open'));
+    document.querySelectorAll('.col-picker[open], .refresh-picker[open]').forEach(d => d.removeAttribute('open'));
   }
 });
 
@@ -571,6 +571,22 @@ function openModal(panel, extraClass = '') {
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
   pg.append(dlg);
   dlg.showModal();
+  return dlg;
+}
+
+function openAboutModal() {
+  const row = (label, value) => h('div', { class: 'rdm-row' }, h('dt', {}, label), h('dd', {}, value));
+  const dlg = openModal(h('div', { class: 'rdm' },
+    h('header', { class: 'rdm-head' },
+      h('div', { class: 'rdm-id' },
+        h('h2', { class: 'rdm-name' }, 'slashipam'),
+        h('span', { class: 'rdm-version' }, 'v0.1'))),
+    h('dl', { class: 'rdm-rows' },
+      row('Author', 'slashdekomori'),
+      row('Contact', h('a', { href: 'https://t.me/slashdekomori', target: '_blank', rel: 'noopener noreferrer' }, 't.me/slashdekomori')),
+      row('Website', h('a', { href: 'https://dekomori.cc', target: '_blank', rel: 'noopener noreferrer' }, 'https://dekomori.cc'))),
+    h('div', { class: 'rdm-actions' },
+      h('button', { class: 'btn2', type: 'button', onclick: () => dlg.close() }, 'Close'))), 'rdm-dialog');
   return dlg;
 }
 
@@ -1150,5 +1166,6 @@ async function route() {
   }
 }
 
+document.getElementById('about-btn').addEventListener('click', openAboutModal);
 addEventListener('hashchange', route);
 route();
