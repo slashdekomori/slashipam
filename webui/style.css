@@ -99,6 +99,19 @@ html.light .pg{
 .search-wrap{position:relative;display:flex;align-items:center}
 .search-wrap svg{position:absolute;left:12px;width:16px;height:16px;color:var(--mu);pointer-events:none}
 .inp.search{width:252px;padding-left:34px}
+.col-picker{position:relative}
+.col-picker summary{list-style:none;cursor:pointer}
+.col-picker summary::-webkit-details-marker{display:none}
+.col-btn{white-space:nowrap}
+.col-pop{position:absolute;right:0;top:calc(100% + 8px);width:255px;max-height:460px;overflow:auto;background:var(--sf);border:1px solid var(--bd);border-radius:13px;box-shadow:var(--shadow);padding:8px;z-index:20}
+.col-pop-title{margin:5px 8px 8px;font-size:12px;font-weight:500;color:var(--mu);letter-spacing:.02em;text-transform:uppercase}
+.col-list{display:flex;flex-direction:column}
+.col-opt{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:7px;color:var(--tx2);font-size:13px;cursor:pointer}
+.col-opt:hover{background:var(--hover-row)}
+.col-opt input[type=checkbox]{width:auto;min-height:0;padding:0;margin:0;accent-color:var(--tx);flex:none}
+.col-pop-foot{border-top:1px solid var(--rb);margin-top:6px;padding:6px 4px 2px}
+.col-reset{background:none;border:0;color:var(--mu);font:inherit;font-size:12px;cursor:pointer;padding:4px;border-radius:5px}
+.col-reset:hover{color:var(--tx)}
 
 /* ---------- overview ---------- */
 .overview{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(260px,1fr);gap:16px}

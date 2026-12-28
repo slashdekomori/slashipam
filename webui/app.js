@@ -11,6 +11,17 @@ dark.addEventListener('change', () => {
   try { localStorage.setItem('ipam-theme', light ? 'light' : 'dark'); } catch {}
 });
 
+document.addEventListener('click', e => {
+  if (!e.target.closest('.col-picker')) {
+    document.querySelectorAll('.col-picker[open]').forEach(d => d.removeAttribute('open'));
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.col-picker[open]').forEach(d => d.removeAttribute('open'));
+  }
+});
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'text']);
 const h = (t, a = {}, ...k) => {
@@ -755,6 +766,87 @@ function redosUserSummary(r) {
   const last = redosLastUsers(r)[0];
   return last ? redosUserName(last) : '';
 }
+const redosDiskList = r => Array.isArray(r.disk_serials) ? r.disk_serials : [];
+const redosDiskText = r => redosDiskList(r).map(d => [d.name, d.serial].filter(Boolean).join(' ')).filter(Boolean).join(', ');
+const redosTimeCell = s => h('span', { class: s ? 'scan-time' : 'mu', title: s ? new Date(s).toLocaleString() : null },
+  s ? ago(s) : 'never');
+
+const REDOS_DEFAULT_COLS = ['dns_name', 'ip', 'hostname', 'user', 'status', 'os_version'];
+const REDOS_COLUMNS = [
+  { key: 'dns_name', label: 'DNS name', weight: 20,
+    sort: r => (r.dns_name || '').toLowerCase(),
+    render: r => r.dns_name },
+  { key: 'ip', label: 'IP', weight: 15,
+    sort: r => r.ip ? ipKey(r.ip) : null,
+    render: r => [
+      h('span', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
+      r.ip_conflict ? h('div', { class: 'sub-line wa-tx' }, 'IP conflict') : null,
+    ] },
+  { key: 'hostname', label: 'Hostname', weight: 18,
+    sort: r => (r.hostname || '').toLowerCase() || null,
+    render: r => h('span', { class: r.hostname ? '' : 'mu' }, r.hostname || '—') },
+  { key: 'user', label: 'User', weight: 22,
+    sort: r => redosUserSummary(r).toLowerCase() || null,
+    render: r => { const u = redosUserSummary(r); return h('span', { class: u ? '' : 'mu' }, u || '—'); } },
+  { key: 'status', label: 'Status', weight: 11,
+    sort: r => redosRank[redosState(r)],
+    render: r => redosStatusEl(r) },
+  { key: 'os_version', label: 'OS version', weight: 14,
+    sort: r => r.os_version || null,
+    render: r => h('span', { class: r.os_version ? '' : 'mu' }, r.os_version || '—') },
+  { key: 'agent_version', label: 'Agent version', weight: 12,
+    sort: r => r.agent_version || null,
+    render: r => h('span', { class: r.agent_version ? 'mono' : 'mu' }, r.agent_version || '—') },
+  { key: 'last_heartbeat', label: 'Last heartbeat', weight: 14,
+    sort: r => r.last_heartbeat || null,
+    render: r => redosTimeCell(r.last_heartbeat) },
+  { key: 'last_reachable', label: 'Last reachable', weight: 14,
+    sort: r => r.last_reachable || null,
+    render: r => redosTimeCell(r.last_reachable) },
+  { key: 'machine_id', label: 'Machine ID', weight: 22,
+    sort: r => r.machine_id || null,
+    render: r => h('span', { class: r.machine_id ? 'mono' : 'mu' }, r.machine_id || '—') },
+  { key: 'motherboard_serial', label: 'Motherboard serial', weight: 18,
+    sort: r => r.motherboard_serial || null,
+    render: r => h('span', { class: r.motherboard_serial ? 'mono' : 'mu' }, r.motherboard_serial || '—') },
+  { key: 'disk_serials', label: 'Disk serials', weight: 24,
+    sort: r => redosDiskText(r) || null,
+    render: r => {
+      const text = redosDiskText(r);
+      return h('span', { class: text ? 'mono' : 'mu', title: text || null }, text || '—');
+    } },
+  { key: 'klnagent_status', label: 'KL agent', weight: 10,
+    sort: r => r.klnagent_status || null,
+    render: r => {
+      const kln = (r.klnagent_status || '').trim();
+      if (!kln) return h('span', { class: 'mu' }, '—');
+      return kln === 'active'
+        ? h('span', { class: 'status' }, h('i', { class: 'dot ok' }), 'Active')
+        : h('span', { class: 'status muted', title: kln }, h('i', { class: 'dot er' }), 'Down');
+    } },
+  { key: 'kesl_version', label: 'KESL version', weight: 12,
+    sort: r => r.kesl_version || null,
+    render: r => h('span', { class: r.kesl_version ? 'mono' : 'mu' }, r.kesl_version || '—') },
+  { key: 'note', label: 'Note', weight: 26,
+    sort: r => r.note || null,
+    render: r => h('span', { class: r.note ? 'notes-cell' : 'mu' }, r.note || '—') },
+];
+function loadRedosCols() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('ipam-redos-columns') || 'null');
+    if (Array.isArray(saved)) {
+      const valid = saved.filter(k => REDOS_COLUMNS.some(c => c.key === k));
+      if (valid.length) return new Set(valid);
+    }
+  } catch {}
+  return new Set(REDOS_DEFAULT_COLS);
+}
+let redosCols = loadRedosCols();
+function saveRedosCols() {
+  try {
+    localStorage.setItem('ipam-redos-columns', JSON.stringify(REDOS_COLUMNS.filter(c => redosCols.has(c.key)).map(c => c.key)));
+  } catch {}
+}
 
 function redosStatusEl(r) {
   const st = redosState(r);
@@ -860,35 +952,12 @@ async function redosView() {
 
     const base = filtered.slice().sort((a, b) =>
       (redosRank[redosState(a)] - redosRank[redosState(b)]) || (a.dns_name || '').localeCompare(b.dns_name || ''));
-    const ordered = sortRows('redos', base, {
-      name: r => (r.dns_name || '').toLowerCase(),
-      ip: r => r.ip ? ipKey(r.ip) : null,
-      hostname: r => (r.hostname || '').toLowerCase() || null,
-      user: r => redosUserSummary(r).toLowerCase() || null,
-      status: r => redosRank[redosState(r)],
-      os: r => r.os_version || null,
-    });
-    const rows = ordered.map(r => {
-      const user = redosUserSummary(r);
-      return [
-        h('td', {}, r.dns_name),
-        h('td', {},
-          h('span', { class: r.ip ? 'mono' : 'mu' }, r.ip || 'not resolved'),
-          r.ip_conflict ? h('div', { class: 'sub-line wa-tx' }, 'IP conflict') : null),
-        h('td', { class: r.hostname ? '' : 'mu' }, r.hostname || '—'),
-        h('td', { class: user ? '' : 'mu' }, user || '—'),
-        h('td', {}, redosStatusEl(r)),
-        h('td', { class: r.os_version ? '' : 'mu' }, r.os_version || '—'),
-      ];
-    });
-    const headers = [
-      sortHeader('redos', 'name', 'DNS name', '20%'),
-      sortHeader('redos', 'ip', 'IP', '15%'),
-      sortHeader('redos', 'hostname', 'Hostname', '18%'),
-      sortHeader('redos', 'user', 'User', '22%'),
-      sortHeader('redos', 'status', 'Status', '11%'),
-      sortHeader('redos', 'os', 'OS version', '14%'),
-    ];
+    const visibleCols = REDOS_COLUMNS.filter(c => redosCols.has(c.key));
+    const ordered = sortRows('redos', base, Object.fromEntries(visibleCols.map(c => [c.key, c.sort])));
+    const totalWeight = visibleCols.reduce((sum, c) => sum + c.weight, 0);
+    const rows = ordered.map(r => visibleCols.map(c => c.render(r)));
+    const headers = visibleCols.map(c =>
+      sortHeader('redos', c.key, c.label, `${(c.weight / totalWeight * 100).toFixed(2)}%`));
     const body = ordered.length
       ? table(headers, rows, { onRow: i => openRedosModal(ordered[i]) })
       : list.length
@@ -903,6 +972,50 @@ async function redosView() {
     renderList();
   });
 
+  const colCount = h('span', { class: 'badge' });
+  const colRows = REDOS_COLUMNS.map(c => {
+    const box = h('input', { type: 'checkbox' });
+    box.addEventListener('change', () => {
+      if (box.checked) {
+        redosCols.add(c.key);
+      } else if (redosCols.size > 1) {
+        redosCols.delete(c.key);
+      } else {
+        box.checked = true;
+        return;
+      }
+      saveRedosCols();
+      syncColPicker();
+      renderList();
+    });
+    const row = h('label', { class: 'col-opt' }, box, c.label);
+    return { key: c.key, box, row };
+  });
+  function syncColPicker() {
+    colCount.textContent = String(redosCols.size);
+    for (const { key, box } of colRows) {
+      const on = redosCols.has(key);
+      box.checked = on;
+      box.disabled = on && redosCols.size === 1;
+    }
+  }
+  const colPicker = h('details', { class: 'col-picker' },
+    h('summary', { class: 'btn2 col-btn' }, h('span', { 'aria-hidden': 'true' }, '▦'), 'Columns ', colCount),
+    h('div', { class: 'col-pop' },
+      h('div', { class: 'col-pop-title' }, 'Visible columns'),
+      h('div', { class: 'col-list' }, colRows.map(r => r.row)),
+      h('div', { class: 'col-pop-foot' },
+        h('button', {
+          type: 'button', class: 'col-reset',
+          onclick: () => {
+            redosCols = new Set(REDOS_DEFAULT_COLS);
+            saveRedosCols();
+            syncColPicker();
+            renderList();
+          },
+        }, 'Reset to defaults'))));
+  syncColPicker();
+
   const head = h('div', { class: 'page-head' },
     h('div', {},
       h('h1', {}, 'RedOS'),
@@ -910,7 +1023,8 @@ async function redosView() {
     h('div', { class: 'page-actions' },
       h('div', { class: 'search-wrap' },
         h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('circle', { cx: '11', cy: '11', r: '7' }), h('path', { d: 'm20 20-3.5-3.5' })),
-        search)));
+        search),
+      colPicker));
 
   render(head, listBox);
   renderList();
