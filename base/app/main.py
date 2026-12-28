@@ -539,6 +539,40 @@ def norm_login(value):
         s = s.split("@", 1)[0]
     return s.strip().lower()
 
+def parse_optional_count(value):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        return max(0, int(s))
+    except ValueError:
+        return None
+
+
+def parse_kernels(value):
+    if not value:
+        return []
+    try:
+        data = json.loads(value)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    out = []
+    for item in data:
+        if isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            version = str(item.get("version") or "").strip()
+            if name or version:
+                out.append({"name": name, "version": version})
+        elif isinstance(item, str) and item.strip():
+            parts = item.strip().split(None, 1)
+            out.append({"name": parts[0], "version": parts[1] if len(parts) > 1 else ""})
+    return out
+
+
 def parse_user_logins(value):
     if not value:
         return []
@@ -661,6 +695,12 @@ def list_redos(c=DB):
             "kesl_version": (rep.get("kesl_version") or "") if rep else "",
             "current_users": [public_user(login) for login in parse_user_logins(rep.get("current_users"))] if rep else [],
             "last_users": [public_user(e["login"], e["at"]) for e in parse_login_history(rep.get("last_users"))] if rep else [],
+            "pending_updates": parse_optional_count(rep.get("pending_updates")) if rep else None,
+            "security_updates": parse_optional_count(rep.get("security_updates")) if rep else None,
+            "updates_status": (rep.get("updates_status") or "") if rep else "",
+            "updates_checked_at": (rep.get("updates_checked_at") or "") if rep else "",
+            "last_pkg_change_at": (rep.get("last_pkg_change_at") or "") if rep else "",
+            "kernels": parse_kernels(rep.get("kernels")) if rep else [],
             "machine_id": machine_id,
             "ip_conflict": conflict,
         })

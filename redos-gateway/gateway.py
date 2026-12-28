@@ -23,11 +23,19 @@ LIMITS = {
     "kesl_version": 64,
     "current_users": 1024,
     "last_users": 4096,
+    "pending_updates": 16,
+    "security_updates": 16,
+    "updates_status": 32,
+    "updates_checked_at": 64,
+    "last_pkg_change_at": 64,
+    "kernels": 4096,
 }
 REPORT_FIELDS = (
     "hostname", "ip", "mac", "os_version", "agent_version", "note",
     "motherboard_serial", "disk_serials", "klnagent_status", "kesl_version",
     "current_users", "last_users",
+    "pending_updates", "security_updates", "updates_status", "updates_checked_at",
+    "last_pkg_change_at", "kernels",
 )
 
 def connect():

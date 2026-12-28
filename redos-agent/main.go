@@ -14,7 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,6 +34,7 @@ type Config struct {
 	NotePath      string
 	OSReleasePath string
 	HTTPTimeout   time.Duration
+	UpdateCheck   time.Duration
 }
 
 func loadConfig() (Config, error) {
@@ -43,6 +47,7 @@ func loadConfig() (Config, error) {
 		NotePath:      "/etc/redos-agent/note.txt",
 		OSReleasePath: "/etc/os-release",
 		HTTPTimeout:   10 * time.Second,
+		UpdateCheck:   24 * time.Hour,
 	}
 	if cfg.GatewayURL == "" {
 		return cfg, errors.New("GATEWAY_URL is required")
@@ -69,6 +74,13 @@ func loadConfig() (Config, error) {
 	}
 	if v := strings.TrimSpace(os.Getenv("MACHINE_ID_PATH")); v != "" {
 		cfg.MachineIDPath = v
+	}
+	if v := strings.TrimSpace(os.Getenv("UPDATE_CHECK_INTERVAL")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return cfg, fmt.Errorf("invalid UPDATE_CHECK_INTERVAL %q", v)
+		}
+		cfg.UpdateCheck = d
 	}
 	return cfg, nil
 }
@@ -164,9 +176,17 @@ func parseLsblkDisks(out string) []diskSerial {
 }
 
 func runCommand(timeout time.Duration, name string, args ...string) (string, error) {
+	return runCommandEnv(timeout, nil, name, args...)
+}
+
+func runCommandEnv(timeout time.Duration, env []string, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	cmd := exec.CommandContext(ctx, name, args...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -387,6 +407,208 @@ func collectLastUsers() string {
 	return string(b)
 }
 
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode()
+	}
+	return -1
+}
+
+func parseLastInstallTime(out string) string {
+	var maxEpoch int64
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		n, err := strconv.ParseInt(fields[0], 10, 64)
+		if err == nil && n > maxEpoch {
+			maxEpoch = n
+		}
+	}
+	if maxEpoch <= 0 {
+		return ""
+	}
+	return time.Unix(maxEpoch, 0).UTC().Format(time.RFC3339)
+}
+
+func collectLastPkgChange() string {
+	out, err := runCommand(5*time.Second, "rpm", "-qa", "--qf", "%{INSTALLTIME}\n")
+	if err != nil {
+		return ""
+	}
+	return parseLastInstallTime(out)
+}
+
+type kernelEntry struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+var kernelPackagePattern = regexp.MustCompile(`(?i)^kernel(?:-(?:core|rt|rt-core|pae|pae-core|debug|debug-core|lt|lt-core))?$`)
+
+func parseKernels(out string) []kernelEntry {
+	kernels := make([]kernelEntry, 0)
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) != 2 || !kernelPackagePattern.MatchString(fields[0]) {
+			continue
+		}
+		kernels = append(kernels, kernelEntry{Name: fields[0], Version: fields[1]})
+	}
+	sort.Slice(kernels, func(i, j int) bool {
+		if kernels[i].Name != kernels[j].Name {
+			return kernels[i].Name < kernels[j].Name
+		}
+		return kernels[i].Version < kernels[j].Version
+	})
+	return kernels
+}
+
+func collectKernels() string {
+	out, err := runCommand(5*time.Second, "rpm", "-qa", "--qf", "%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n")
+	if err != nil {
+		return "[]"
+	}
+	b, err := json.Marshal(parseKernels(out))
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func hasDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+func countCheckUpdatePackages(out string) int {
+	n := 0
+	for _, line := range strings.Split(out, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" {
+			continue
+		}
+		low := strings.ToLower(l)
+		if strings.HasPrefix(low, "obsoleting") || strings.HasPrefix(low, "security:") ||
+			strings.HasPrefix(low, "last metadata") || strings.HasPrefix(low, "loading") {
+			continue
+		}
+		fields := strings.Fields(l)
+		if len(fields) < 3 || !strings.Contains(fields[0], ".") || !hasDigit(fields[1]) {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+func updateinfoAvailable(out string) bool {
+	low := strings.ToLower(out)
+	for _, phrase := range []string{
+		"no update information available",
+		"no advisory information",
+		"updateinfo not available",
+	} {
+		if strings.Contains(low, phrase) {
+			return false
+		}
+	}
+	return true
+}
+
+func countSecurityUpdates(out string) int {
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" {
+			continue
+		}
+		low := strings.ToLower(l)
+		if strings.HasPrefix(low, "no ") || strings.HasPrefix(low, "loading") || strings.HasPrefix(low, "last metadata") {
+			continue
+		}
+		fields := strings.Fields(l)
+		if len(fields) < 3 {
+			continue
+		}
+		seen[fields[len(fields)-1]] = true
+	}
+	return len(seen)
+}
+
+const updateCheckTimeout = 2 * time.Minute
+
+func checkPackageUpdates(now time.Time) (pending, security, status string) {
+	dnf := "dnf"
+	if _, err := exec.LookPath("dnf"); err != nil {
+		dnf = "yum"
+		if _, err := exec.LookPath("yum"); err != nil {
+			return "", "", "error"
+		}
+	}
+	out, err := runCommandEnv(updateCheckTimeout, []string{"LC_ALL=C"}, dnf, "-q", "check-update")
+	if err != nil && exitCode(err) != 100 {
+		return "", "", "error"
+	}
+	pending = strconv.Itoa(countCheckUpdatePackages(out))
+	if dnf != "dnf" {
+		return pending, "", "partial"
+	}
+	secOut, secErr := runCommandEnv(updateCheckTimeout, []string{"LC_ALL=C"}, "dnf", "-q", "updateinfo", "list", "--security")
+	if secErr != nil || !updateinfoAvailable(secOut) {
+		return pending, "", "partial"
+	}
+	return pending, strconv.Itoa(countSecurityUpdates(secOut)), "ok"
+}
+
+type updateState struct {
+	mu        sync.RWMutex
+	pending   string
+	security  string
+	status    string
+	checkedAt string
+}
+
+func newUpdateState() *updateState {
+	return &updateState{}
+}
+
+func (u *updateState) snapshot() (pending, security, status, checkedAt string) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	return u.pending, u.security, u.status, u.checkedAt
+}
+
+func (u *updateState) check(now time.Time) {
+	pending, security, status := checkPackageUpdates(now)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.status = status
+	if status != "error" {
+		u.pending = pending
+		u.security = security
+		u.checkedAt = now.UTC().Format(time.RFC3339)
+	}
+}
+
+func (u *updateState) loop(cfg Config) {
+	u.check(time.Now())
+	t := time.NewTicker(cfg.UpdateCheck)
+	defer t.Stop()
+	for range t.C {
+		u.check(time.Now())
+	}
+}
+
 func fqdn() string {
 	if out, err := exec.Command("hostname", "-f").Output(); err == nil {
 		if h := strings.TrimSpace(string(out)); h != "" {
@@ -459,8 +681,12 @@ func macForIP(ip string) string {
 	return fallback
 }
 
-func gatherReport(cfg Config) map[string]string {
+func gatherReport(cfg Config, upd *updateState) map[string]string {
+	if upd == nil {
+		upd = newUpdateState()
+	}
 	ip := localIP(cfg.GatewayURL)
+	pending, security, status, checkedAt := upd.snapshot()
 	return map[string]string{
 		"machine_id":         readMachineID(cfg.MachineIDPath),
 		"hostname":           fqdn(),
@@ -475,6 +701,12 @@ func gatherReport(cfg Config) map[string]string {
 		"kesl_version":       collectKeslVersion(),
 		"current_users":      collectCurrentUsers(),
 		"last_users":         collectLastUsers(),
+		"pending_updates":    pending,
+		"security_updates":   security,
+		"updates_status":     status,
+		"updates_checked_at": checkedAt,
+		"last_pkg_change_at": collectLastPkgChange(),
+		"kernels":            collectKernels(),
 	}
 }
 
@@ -517,9 +749,9 @@ func sendHeartbeat(client *http.Client, cfg Config) {
 	}
 }
 
-func sendReport(client *http.Client, cfg Config) {
+func sendReport(client *http.Client, cfg Config, upd *updateState) {
 	_, rep := endpoints(cfg.GatewayURL)
-	if err := postJSON(client, rep, cfg.Token, gatherReport(cfg)); err != nil {
+	if err := postJSON(client, rep, cfg.Token, gatherReport(cfg, upd)); err != nil {
 		log.Printf("report failed: %v", err)
 	}
 }
@@ -532,8 +764,10 @@ func newHTTPClient(timeout time.Duration) *http.Client {
 
 func run(cfg Config) {
 	client := newHTTPClient(cfg.HTTPTimeout)
+	upd := newUpdateState()
+	go upd.loop(cfg)
 	sendHeartbeat(client, cfg)
-	sendReport(client, cfg)
+	sendReport(client, cfg, upd)
 	hb := time.NewTicker(cfg.Heartbeat)
 	defer hb.Stop()
 	rep := time.NewTicker(cfg.Report)
@@ -543,7 +777,7 @@ func run(cfg Config) {
 		case <-hb.C:
 			sendHeartbeat(client, cfg)
 		case <-rep.C:
-			sendReport(client, cfg)
+			sendReport(client, cfg, upd)
 		}
 	}
 }

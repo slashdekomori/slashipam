@@ -95,6 +95,12 @@ def test_report_stores_new_hardware_and_software_fields(api, auth, gateway_url):
         "kesl_version": "12.2.0-2412",
         "current_users": '["ivanov","слепокуров"]',
         "last_users": '[{"user":"ivanov","at":"2026-12-28T09:10:00+03:00"}]',
+        "pending_updates": "12",
+        "security_updates": "3",
+        "updates_status": "ok",
+        "updates_checked_at": "2026-12-28T09:00:00Z",
+        "last_pkg_change_at": "2023-05-01T10:00:00Z",
+        "kernels": '[{"name":"kernel-core","version":"4.18.0-513.el8.x86_64"}]',
     }
     assert api.post("/report", json=body, headers=auth).json()["logged"] is True
     rep = rows(gateway_url, "SELECT * FROM redos_reports")[0]
@@ -104,6 +110,10 @@ def test_report_stores_new_hardware_and_software_fields(api, auth, gateway_url):
     assert rep["kesl_version"] == "12.2.0-2412"
     assert rep["current_users"] == '["ivanov","слепокуров"]'
     assert rep["last_users"] == '[{"user":"ivanov","at":"2026-12-28T09:10:00+03:00"}]'
+    assert rep["pending_updates"] == "12" and rep["security_updates"] == "3"
+    assert rep["updates_status"] == "ok" and rep["updates_checked_at"] == "2026-12-28T09:00:00Z"
+    assert rep["last_pkg_change_at"] == "2023-05-01T10:00:00Z"
+    assert rep["kernels"] == '[{"name":"kernel-core","version":"4.18.0-513.el8.x86_64"}]'
     # unchanged report is not logged; a changed field is
     assert api.post("/report", json=body, headers=auth).json()["logged"] is False
     changed = {**body, "kesl_version": "12.3.0-1000"}

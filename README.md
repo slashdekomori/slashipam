@@ -80,6 +80,16 @@ reported by agents 0.2.1+ and shown only in the detail modal). Agents 0.3.0+ als
 currently logged-in usernames (`current_users`) and the recent unique login history (`last_users`);
 the API joins them with `redos_users` to show people's display names, with the raw login as fallback.
 
+Agents also report package-update state and installed kernels: `pending_updates` (from `dnf check-update`),
+`security_updates` (from `dnf updateinfo list --security`), `updates_status` (`ok`, `partial` when
+updateinfo is unavailable, or `error`), `updates_checked_at`, `last_pkg_change_at` (newest rpm
+`INSTALLTIME`, used as an offline fallback for stale hosts) and `kernels` (installed `kernel*` RPM
+name/version pairs). The update check runs on startup and then every `UPDATE_CHECK_INTERVAL`
+(default 24h) in the background, so it does not delay heartbeats. `pending_updates` is empty/null
+when the check has never succeeded, never `0`, so unreachable or EOL repos do not look up to date.
+The RedOS table shows an Updates column (pending count, plus security count when present) and a
+Last updated age column; the page summary counts PCs with updates, security updates and >1y stale.
+
 `redos-controller` is a separate host-network container that runs every `DEPLOY_INTERVAL_SECONDS`
 (default 3600): it loads `redos_devices`, pings each IP, skips unreachable PCs, and deploys the
 current agent via Ansible to pingable PCs that have no fresh heartbeat or report a different

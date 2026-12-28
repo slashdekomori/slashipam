@@ -799,8 +799,42 @@ const redosDiskList = r => Array.isArray(r.disk_serials) ? r.disk_serials : [];
 const redosDiskText = r => redosDiskList(r).map(d => [d.name, d.serial].filter(Boolean).join(' ')).filter(Boolean).join(', ');
 const redosTimeCell = s => h('span', { class: s ? 'scan-time' : 'mu', title: s ? new Date(s).toLocaleString() : null },
   s ? ago(s) : 'never');
+const redosKernels = r => Array.isArray(r.kernels) ? r.kernels : [];
+const redosKernelText = r => redosKernels(r).map(k => [k.name, k.version].filter(Boolean).join(' ')).filter(Boolean).join(', ');
+const redosUpdateCount = (r, key) => Number.isInteger(r[key]) ? r[key] : null;
+const redosUpdateAgeDays = r => {
+  if (!r.last_pkg_change_at) return null;
+  const t = Date.parse(r.last_pkg_change_at);
+  return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 86400000)) : null;
+};
+const redosAgeText = r => {
+  const d = redosUpdateAgeDays(r);
+  if (d === null) return '';
+  return d >= 365 ? `${(d / 365).toFixed(1)} y` : `${d} d`;
+};
+const redosAgeCell = r => {
+  const s = r.last_pkg_change_at;
+  if (!s) return h('span', { class: 'mu' }, '—');
+  const d = redosUpdateAgeDays(r);
+  const cls = d !== null && d >= 365 ? ' wa-tx' : '';
+  return h('span', { class: 'scan-time' + cls, title: new Date(s).toLocaleString() },
+    d === null ? ago(s) : redosAgeText(r));
+};
+const redosUpdatesCell = r => {
+  const pending = redosUpdateCount(r, 'pending_updates');
+  const sec = redosUpdateCount(r, 'security_updates');
+  if (pending === null) {
+    const failed = r.updates_status === 'error';
+    return h('span', { class: 'mu', title: failed ? 'Update check failed' : 'Not checked yet' },
+      failed ? 'unknown' : '—');
+  }
+  if (pending === 0) return h('span', { class: 'mu mono' }, '0');
+  const title = sec ? `${pending} pending, ${sec} security` : `${pending} pending`;
+  const text = sec ? `${pending} · ${sec} sec` : String(pending);
+  return h('span', { class: 'mono' + (sec ? ' er-tx' : ' wa-tx'), title }, text);
+};
 
-const REDOS_DEFAULT_COLS = ['dns_name', 'ip', 'hostname', 'user', 'status', 'os_version'];
+const REDOS_DEFAULT_COLS = ['dns_name', 'ip', 'hostname', 'user', 'status', 'os_version', 'pending_updates', 'last_pkg_change_at'];
 const REDOS_COLUMNS = [
   { key: 'dns_name', label: 'DNS name', weight: 20,
     sort: r => (r.dns_name || '').toLowerCase(),
@@ -823,6 +857,12 @@ const REDOS_COLUMNS = [
   { key: 'os_version', label: 'OS version', weight: 14,
     sort: r => r.os_version || null,
     render: r => h('span', { class: r.os_version ? '' : 'mu' }, r.os_version || '—') },
+  { key: 'pending_updates', label: 'Updates', weight: 11,
+    sort: r => redosUpdateCount(r, 'pending_updates'),
+    render: r => redosUpdatesCell(r) },
+  { key: 'last_pkg_change_at', label: 'Last updated', weight: 12,
+    sort: r => r.last_pkg_change_at || null,
+    render: r => redosAgeCell(r) },
   { key: 'agent_version', label: 'Agent version', weight: 12,
     sort: r => r.agent_version || null,
     render: r => h('span', { class: r.agent_version ? 'mono' : 'mu' }, r.agent_version || '—') },
@@ -954,6 +994,19 @@ function openRedosModal(r) {
         h('span', {}, redosUserFull(u)),
         u.at ? h('span', { class: 'rdm-login-at' }, new Date(u.at).toLocaleString()) : null)))
     : h('span', { class: 'mu' }, '—');
+  const pending = redosUpdateCount(r, 'pending_updates');
+  const sec = redosUpdateCount(r, 'security_updates');
+  const updatesEl = pending === null
+    ? h('span', { class: 'mu' }, r.updates_status === 'error' ? 'unknown (check failed)' : 'not checked yet')
+    : h('span', { class: pending ? (sec ? 'er-tx' : 'wa-tx') : '' },
+        sec !== null ? `${pending} pending · ${sec} security` : `${pending} pending`,
+        r.updates_checked_at ? h('span', { class: 'mu' }, ` · checked ${ago(r.updates_checked_at)}`) : null);
+  const kernels = redosKernels(r);
+  const kernelsEl = kernels.length
+    ? h('div', { class: 'rdm-disks' }, kernels.map(k => h('div', { class: 'rdm-disk' },
+        k.name ? h('span', { class: 'rdm-disk-name' }, k.name) : null,
+        h('span', { class: 'mono' }, k.version || '—'))))
+    : h('span', { class: 'mu' }, '—');
   const panel = h('div', { class: 'rdm' },
     h('header', { class: 'rdm-head' },
       h('div', { class: 'rdm-id' },
@@ -976,6 +1029,9 @@ function openRedosModal(r) {
       row('Login history', lastEl, !lastUsers.length),
       row('Motherboard serial', r.motherboard_serial || '—', !r.motherboard_serial, true),
       row('Disk serials', disksEl, !disks.length),
+      row('Last updated', when(r.last_pkg_change_at), !r.last_pkg_change_at),
+      row('Updates', updatesEl),
+      row('Kernels', kernelsEl, !kernels.length),
       row('KL agent', klnEl),
       row('KESL version', r.kesl_version || '—', !r.kesl_version, true)),
     h('section', { class: 'rdm-note' },
@@ -1017,15 +1073,19 @@ async function redosView() {
     const q = redosQ.trim().toLowerCase();
     const filtered = !q ? list : list.filter(r =>
       [r.dns_name, r.ip, r.hostname, redosState(r), r.os_version, r.agent_version, r.note, r.machine_id,
-        r.motherboard_serial, r.klnagent_status, r.kesl_version,
+        r.motherboard_serial, r.klnagent_status, r.kesl_version, r.pending_updates, r.security_updates,
+        ...redosKernels(r).flatMap(k => [k.name, k.version]),
         ...(Array.isArray(r.disk_serials) ? r.disk_serials.flatMap(d => [d.name, d.serial]) : []),
         ...redosUsers(r).flatMap(u => [u.login, u.name]),
         ...redosLastUsers(r).flatMap(u => [u.login, u.name])]
         .some(v => String(v ?? '').toLowerCase().includes(q)));
     const alive = filtered.filter(r => redosState(r) === 'alive').length;
     const online = filtered.filter(r => redosState(r) === 'online').length;
+    const withUpdates = filtered.filter(r => (redosUpdateCount(r, 'pending_updates') ?? 0) > 0).length;
+    const withSecurity = filtered.filter(r => (redosUpdateCount(r, 'security_updates') ?? 0) > 0).length;
+    const stale = filtered.filter(r => (redosUpdateAgeDays(r) ?? 0) >= 365).length;
     const count = q ? `${filtered.length} of ${list.length}` : `${filtered.length}`;
-    sub.textContent = `${count} PC${filtered.length === 1 && !q ? '' : 's'}${q ? ' matching' : ''} · ${alive} alive · ${online} online`;
+    sub.textContent = `${count} PC${filtered.length === 1 && !q ? '' : 's'}${q ? ' matching' : ''} · ${alive} alive · ${online} online · ${withUpdates} with updates · ${withSecurity} security · ${stale} stale >1y`;
 
     const base = filtered.slice().sort((a, b) =>
       (redosRank[redosState(a)] - redosRank[redosState(b)]) || (a.dns_name || '').localeCompare(b.dns_name || ''));
@@ -1043,7 +1103,7 @@ async function redosView() {
     listBox.replaceChildren(body);
   };
 
-  const search = h('input', { class: 'inp search', type: 'search', placeholder: 'Search name, IP, user, OS, agent, or note', 'aria-label': 'Search', value: redosQ });
+  const search = h('input', { class: 'inp search', type: 'search', placeholder: 'Search name, IP, user, OS, agent, kernel, or note', 'aria-label': 'Search', value: redosQ });
   search.addEventListener('input', () => {
     redosQ = search.value;
     renderList();

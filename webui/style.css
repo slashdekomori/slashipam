@@ -201,6 +201,7 @@ button.ver:hover{color:var(--tx);background:var(--hover-row)}
 .space-copy{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;font-size:12px;color:var(--mu)}
 .space-copy b{font-weight:500;color:var(--tx2)}
 .wa-tx b,.wa-tx{color:var(--wa)}
+.er-tx b,.er-tx{color:var(--er)}
 .scan-time{font-size:13px;color:var(--tx2);white-space:nowrap}
 .status{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--tx2);white-space:nowrap}
 .status.muted{color:var(--mu)}

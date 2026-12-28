@@ -15,12 +15,13 @@ func TestLoadConfigDefaultsAndValidation(t *testing.T) {
 	t.Setenv("AGENT_TOKEN", "tok")
 	t.Setenv("HEARTBEAT_INTERVAL", "")
 	t.Setenv("REPORT_INTERVAL", "")
+	t.Setenv("UPDATE_CHECK_INTERVAL", "")
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatalf("loadConfig: %v", err)
 	}
-	if cfg.Heartbeat != 30*time.Second || cfg.Report != 5*time.Minute {
-		t.Fatalf("unexpected intervals: %v %v", cfg.Heartbeat, cfg.Report)
+	if cfg.Heartbeat != 30*time.Second || cfg.Report != 5*time.Minute || cfg.UpdateCheck != 24*time.Hour {
+		t.Fatalf("unexpected intervals: %v %v %v", cfg.Heartbeat, cfg.Report, cfg.UpdateCheck)
 	}
 
 	t.Setenv("AGENT_TOKEN", "")
@@ -31,6 +32,11 @@ func TestLoadConfigDefaultsAndValidation(t *testing.T) {
 	t.Setenv("REPORT_INTERVAL", "nope")
 	if _, err := loadConfig(); err == nil {
 		t.Fatal("expected invalid interval error")
+	}
+	t.Setenv("REPORT_INTERVAL", "5m")
+	t.Setenv("UPDATE_CHECK_INTERVAL", "nope")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("expected invalid update check interval error")
 	}
 }
 
@@ -69,12 +75,18 @@ func TestGatherReportAndHeartbeatPayload(t *testing.T) {
 	os.WriteFile(mid, []byte("mid-1"), 0644)
 	os.WriteFile(note, []byte("hello"), 0644)
 	cfg := Config{GatewayURL: "http://192.168.0.121:18082", MachineIDPath: mid, NotePath: note, OSReleasePath: filepath.Join(dir, "none")}
-	rep := gatherReport(cfg)
+	rep := gatherReport(cfg, nil)
 	if rep["machine_id"] != "mid-1" || rep["note"] != "hello" || rep["agent_version"] != "1.2.3" {
 		t.Fatalf("unexpected report: %#v", rep)
 	}
 	if rep["hostname"] == "" || rep["ip"] == "" {
 		t.Fatalf("expected hostname and ip, got %#v", rep)
+	}
+	for _, k := range []string{"pending_updates", "security_updates", "updates_status", "updates_checked_at",
+		"last_pkg_change_at", "kernels"} {
+		if _, ok := rep[k]; !ok {
+			t.Fatalf("missing report field %q", k)
+		}
 	}
 	hb := heartbeatPayload(cfg)
 	if len(hb) != 1 || hb["machine_id"] != "mid-1" {
@@ -198,5 +210,66 @@ func TestKlnagentAndKeslParsing(t *testing.T) {
 		if got := parseKeslVersion(in); got != want {
 			t.Fatalf("kesl %q: got %q want %q", in, got, want)
 		}
+	}
+}
+
+func TestLastInstallTimeAndKernelsParsing(t *testing.T) {
+	out := "1700000000\n1712345678\n0\nnotanumber\n"
+	if got := parseLastInstallTime(out); got != time.Unix(1712345678, 0).UTC().Format(time.RFC3339) {
+		t.Fatalf("last install time: %q", got)
+	}
+	if got := parseLastInstallTime("0\n"); got != "" {
+		t.Fatalf("zero install time should be empty, got %q", got)
+	}
+	kernelsOut := "kernel-core 4.18.0-513.el8.x86_64\n" +
+		"kernel-devel 4.18.0-513.el8.x86_64\n" +
+		"kernel-modules 4.18.0-513.el8.x86_64\n" +
+		"kernel 4.18.0-513.el8.x86_64\n" +
+		"kernel-core 4.18.0-477.el8.x86_64\n" +
+		"bash 4.4-23.el8.x86_64\n"
+	got := parseKernels(kernelsOut)
+	if len(got) != 3 || got[0].Name != "kernel" || got[1].Name != "kernel-core" ||
+		got[1].Version != "4.18.0-477.el8.x86_64" || got[2].Version != "4.18.0-513.el8.x86_64" {
+		t.Fatalf("kernels: %#v", got)
+	}
+}
+
+func TestUpdateCheckParsing(t *testing.T) {
+	checkOut := "kernel-core.x86_64   4.18.0-513.el8   updates\n" +
+		"openssl.x86_64       1.1.1k-12.el8    baseos\n" +
+		"Obsoleting Packages\n" +
+		"oldpkg.x86_64        1.0-1.el8        updates\n"
+	if got := countCheckUpdatePackages(checkOut); got != 3 {
+		t.Fatalf("pending updates: %d", got)
+	}
+	if got := countCheckUpdatePackages(""); got != 0 {
+		t.Fatalf("empty pending updates: %d", got)
+	}
+	secOut := "RHSA-2024:1234 Important/Sec. kernel-core-4.18.0-513.el8.x86_64\n" +
+		"RHSA-2024:1234 Important/Sec. kernel-core-4.18.0-513.el8.x86_64\n" +
+		"RHSA-2024:9999 Moderate/Sec. openssl-1.1.1k-12.el8.x86_64\n" +
+		"No security updates needed, but 2 updates available\n"
+	if got := countSecurityUpdates(secOut); got != 2 {
+		t.Fatalf("security updates: %d", got)
+	}
+	if updateinfoAvailable("No update information available") || updateinfoAvailable("No advisory information available.") {
+		t.Fatal("missing updateinfo should be detected")
+	}
+	if !updateinfoAvailable(secOut) {
+		t.Fatal("regular updateinfo output should be available")
+	}
+}
+
+func TestUpdateStateSnapshot(t *testing.T) {
+	u := newUpdateState()
+	if p, s, st, at := u.snapshot(); p != "" || s != "" || st != "" || at != "" {
+		t.Fatalf("initial state: %q %q %q %q", p, s, st, at)
+	}
+	now := time.Unix(1712345678, 0).UTC()
+	u.mu.Lock()
+	u.pending, u.security, u.status, u.checkedAt = "7", "2", "ok", now.Format(time.RFC3339)
+	u.mu.Unlock()
+	if p, s, st, at := u.snapshot(); p != "7" || s != "2" || st != "ok" || at != now.Format(time.RFC3339) {
+		t.Fatalf("snapshot: %q %q %q %q", p, s, st, at)
 	}
 }

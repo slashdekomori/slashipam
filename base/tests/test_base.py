@@ -86,13 +86,17 @@ def seed_redos(devices, reports, heartbeats, reachability=None):
             c.execute("INSERT INTO redos_devices VALUES(%s,%s,%s)", (g, dns, ip))
         for r in reports:
             c.execute("""INSERT INTO redos_reports(machine_id,received_at,hostname,ip,mac,os_version,agent_version,note,
-                motherboard_serial,disk_serials,klnagent_status,kesl_version,current_users,last_users)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                motherboard_serial,disk_serials,klnagent_status,kesl_version,current_users,last_users,
+                pending_updates,security_updates,updates_status,updates_checked_at,last_pkg_change_at,kernels)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                       (r["machine_id"], r["received_at"], r["hostname"], r.get("ip", ""), r.get("mac", ""),
                        r.get("os_version", ""), r.get("agent_version", ""), r.get("note", ""),
                        r.get("motherboard_serial", ""), r.get("disk_serials", ""),
                        r.get("klnagent_status", ""), r.get("kesl_version", ""),
-                       r.get("current_users", "[]"), r.get("last_users", "[]")))
+                       r.get("current_users", "[]"), r.get("last_users", "[]"),
+                       r.get("pending_updates", ""), r.get("security_updates", ""),
+                       r.get("updates_status", ""), r.get("updates_checked_at", ""),
+                       r.get("last_pkg_change_at", ""), r.get("kernels", "[]")))
         for m, ts in heartbeats:
             c.execute("INSERT INTO redos_heartbeats(machine_id,source_ip,received_at) VALUES(%s,%s,%s)", (m, "", ts))
         if reachability is not None:
@@ -409,6 +413,40 @@ def test_redos_users_are_resolved_to_display_names(api):
     ]
 
 
+def test_redos_update_and_kernel_fields(api):
+    nowdt = datetime.now(timezone.utc)
+    seed_redos(
+        [("g1", "pc1.lan", "10.0.0.1")],
+        [{
+            "machine_id": "m1", "received_at": nowdt, "hostname": "pc1.lan", "ip": "10.0.0.1",
+            "pending_updates": "12", "security_updates": "3", "updates_status": "ok",
+            "updates_checked_at": "2026-12-28T09:00:00Z",
+            "last_pkg_change_at": "2023-05-01T10:00:00Z",
+            "kernels": '[{"name":"kernel-core","version":"4.18.0-513.el8.x86_64"}]',
+        }],
+        [],
+    )
+    row = api.get("/api/redos").json()[0]
+    assert row["pending_updates"] == 12 and row["security_updates"] == 3
+    assert row["updates_status"] == "ok" and row["updates_checked_at"] == "2026-12-28T09:00:00Z"
+    assert row["last_pkg_change_at"] == "2023-05-01T10:00:00Z"
+    assert row["kernels"] == [{"name": "kernel-core", "version": "4.18.0-513.el8.x86_64"}]
+
+
+def test_redos_unknown_update_status_stays_null(api):
+    nowdt = datetime.now(timezone.utc)
+    seed_redos(
+        [("g1", "pc1.lan", "10.0.0.1")],
+        [{"machine_id": "m1", "received_at": nowdt, "hostname": "pc1.lan", "ip": "10.0.0.1",
+          "updates_status": "error"}],
+        [],
+    )
+    row = api.get("/api/redos").json()[0]
+    assert row["updates_status"] == "error"
+    assert row["pending_updates"] is None and row["security_updates"] is None
+    assert row["kernels"] == []
+
+
 def test_redos_old_schema_defaults_new_fields(api):
     from app import db
     c = db.connect()
@@ -428,3 +466,6 @@ def test_redos_old_schema_defaults_new_fields(api):
     assert row["motherboard_serial"] == "" and row["disk_serials"] == []
     assert row["klnagent_status"] == "" and row["kesl_version"] == ""
     assert row["current_users"] == [] and row["last_users"] == []
+    assert row["pending_updates"] is None and row["security_updates"] is None
+    assert row["updates_status"] == "" and row["updates_checked_at"] == ""
+    assert row["last_pkg_change_at"] == "" and row["kernels"] == []
