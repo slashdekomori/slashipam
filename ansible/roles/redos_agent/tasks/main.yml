@@ -41,13 +41,11 @@
   tags: [always]
   timeout: 30
 
-- name: Queue DNS fallback for unreachable hosts with an IP
-  ansible.builtin.add_host:
-    name: "{{ inventory_hostname }}"
-    groups: redos_agents_dns
-    ansible_host: "{{ redos_dns_name }}"
+- name: Mark unreachable host for DNS fallback
+  ansible.builtin.set_fact:
+    redos_agent_dns_fallback: true
   when:
-    - not (redos_agent_fallback_pass | bool)
+    - not (redos_agent_fallback_pass | default(false) | bool)
     - (reachable.unreachable | default(false)) or (reachable.failed | default(false))
     - (redos_ip | default('')) | length > 0
     - (redos_dns_name | default('')) | length > 0

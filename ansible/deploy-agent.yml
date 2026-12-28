@@ -12,11 +12,24 @@
     - redos_agent
 
 - name: Deploy redos-agent via DNS fallback
-  hosts: redos_agents_dns
+  hosts: redos_agents
   gather_facts: false
   strategy: free
   any_errors_fatal: false
   vars:
     redos_agent_fallback_pass: true
-  roles:
-    - redos_agent
+  pre_tasks:
+    - name: Use DNS name for fallback hosts
+      ansible.builtin.set_fact:
+        ansible_host: "{{ redos_dns_name }}"
+      when:
+        - redos_agent_dns_fallback | default(false) | bool
+        - (redos_dns_name | default('')) | length > 0
+      tags: [always]
+  tasks:
+    - name: Deploy redos-agent over DNS
+      ansible.builtin.include_role:
+        name: redos_agent
+      when:
+        - redos_agent_dns_fallback | default(false) | bool
+        - (redos_dns_name | default('')) | length > 0
