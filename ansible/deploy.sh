@@ -46,7 +46,11 @@ mapping = {
 for env_key, var in mapping.items():
     if os.environ.get(env_key):
         vars_map[var] = os.environ[env_key]
-vars_map.setdefault("ansible_ssh_common_args", "-o ConnectTimeout=5 -o ConnectionAttempts=1")
+vars_map.setdefault(
+        "ansible_ssh_common_args",
+        "-o ConnectTimeout=5 -o ConnectionAttempts=1 "
+        "-o GSSAPIAuthentication=no -o PreferredAuthentications=password,publickey",
+    )
 with open(os.environ["VARS_FILE"], "w") as f:
     json.dump(vars_map, f)
 PY

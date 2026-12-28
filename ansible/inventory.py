@@ -95,6 +95,8 @@ def load_hosts():
         hosts[name] = {
             "ansible_host": ip or name,
             "ansible_user": os.environ.get("REDOS_SSH_USER") or os.environ.get("REDOS_ANSIBLE_USER") or "root",
+            "ansible_ssh_common_args": os.environ.get("REDOS_SSH_COMMON_ARGS")
+            or "-o ConnectTimeout=5 -o ConnectionAttempts=1 -o GSSAPIAuthentication=no -o PreferredAuthentications=password,publickey",
             "redos_ip": ip,
             "redos_dns_name": name,
         }

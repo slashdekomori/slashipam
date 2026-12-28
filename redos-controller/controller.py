@@ -28,7 +28,10 @@ log = logging.getLogger("redos-controller")
 
 HEARTBEAT_MAX_AGE = timedelta(seconds=90)
 HEARTBEAT_MAX_AGE_SECONDS = 90
-SSH_COMMON_ARGS = "-o ConnectTimeout=5 -o ConnectionAttempts=1"
+SSH_COMMON_ARGS = (
+    "-o ConnectTimeout=5 -o ConnectionAttempts=1 "
+    "-o GSSAPIAuthentication=no -o PreferredAuthentications=password,publickey"
+)
 
 
 @dataclass
