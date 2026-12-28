@@ -325,48 +325,89 @@ img {
 .pet-zone:focus-visible {
   outline: none;
 }
-.pat-layer {
+.pat-meter {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  bottom: 1.6%;
   z-index: 6;
-  overflow: visible;
-  pointer-events: none;
-}
-.pat-pop {
-  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3em;
+  min-width: 4.6em;
+  padding: 0.34em 0.62em 0.4em;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fdf8ee 0%, #efe4d2 100%);
+  color: #3a2618;
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 0.82em;
-  font-weight: 700;
+  font-size: 0.6em;
+  font-weight: 600;
   line-height: 1;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
   white-space: nowrap;
-  color: #fff6e2;
-  text-shadow:
-    0 0 1px rgba(32, 18, 9, 0.95),
-    0 1px 2px rgba(32, 18, 9, 0.85),
-    0 0 7px rgba(32, 18, 9, 0.55);
-  transform: translate(-50%, -50%) rotate(var(--rot, 0deg));
+  box-shadow:
+    0 0.45em 0.9em rgba(26, 13, 6, 0.34),
+    0 0.08em 0.18em rgba(26, 13, 6, 0.25),
+    inset 0 0 0 1px rgba(122, 86, 52, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  opacity: 0;
+  transform: translate(-50%, 15%) scale(0.9);
+  transform-origin: 50% 100%;
+  transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.2, 0.9, 0.25, 1.15);
+  pointer-events: none;
   will-change: transform, opacity;
-  animation: pat-pop 1.5s cubic-bezier(0.2, 0.8, 0.25, 1) forwards;
 }
-@keyframes pat-pop {
+.pat-meter.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+.pat-meter__count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.28em;
+  font-variant-numeric: tabular-nums;
+}
+.pat-meter__count b {
+  display: inline-block;
+  font-size: 1.22em;
+  font-weight: 700;
+  color: #2c1b13;
+  transform-origin: center bottom;
+}
+.pat-meter__total {
+  opacity: 0.55;
+  font-size: 0.9em;
+}
+.pat-meter__track {
+  position: relative;
+  display: block;
+  width: 4.2em;
+  height: 0.26em;
+  border-radius: 999px;
+  background: rgba(58, 38, 24, 0.14);
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(58, 38, 24, 0.1);
+}
+.pat-meter__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #c99763 0%, #e6b67e 100%);
+  transition: width 0.16s ease;
+}
+.pat-meter.is-bump .pat-meter__count b {
+  animation: pat-tick 220ms cubic-bezier(0.25, 0.9, 0.3, 1.2);
+}
+@keyframes pat-tick {
   0% {
-    opacity: 0;
-    transform: translate(-50%, -40%) scale(0.6) rotate(var(--rot, 0deg));
+    transform: scale(1);
   }
-  14% {
-    opacity: 1;
-    transform: translate(-50%, -55%) scale(1.12) rotate(var(--rot, 0deg));
-  }
-  28% {
-    transform: translate(-50%, -62%) scale(1) rotate(var(--rot, 0deg));
-  }
-  70% {
-    opacity: 1;
+  45% {
+    transform: scale(1.45);
   }
   100% {
-    opacity: 0;
-    transform: translate(-50%, -115%) scale(0.96) rotate(var(--rot, 0deg));
+    transform: scale(1);
   }
 }
 @keyframes float {
@@ -425,11 +466,12 @@ img {
 }
 @media (prefers-reduced-motion: reduce) {
   .float,
-  .pat-pop {
+  .pat-meter.is-bump .pat-meter__count b {
     animation: none !important;
   }
-  .pat-pop {
-    opacity: 1;
+  .pat-meter,
+  .pat-meter__fill {
+    transition: none !important;
   }
   :host(.is-spinning) .spinner,
   :host(.is-spinning) .float,
@@ -458,7 +500,10 @@ img {
                 <span class="sticker__foil sticker__foil--happy" aria-hidden="true"></span>
 
                 <button class="pet-zone" id="petZone" type="button" data-progress="0" aria-label="Pat her head"></button>
-                <span class="pat-layer" id="patLayer" aria-hidden="true"></span>
+                <span class="pat-meter" id="patMeter" aria-hidden="true">
+                  <span class="pat-meter__count"><b id="patCount">0</b><span class="pat-meter__total">/ 13</span></span>
+                  <span class="pat-meter__track"><i class="pat-meter__fill" id="patFill"></i></span>
+                </span>
                 <span class="peel-flap" aria-hidden="true">
                   <span class="peel-paper"></span>
                 </span>
@@ -481,8 +526,9 @@ img {
     const rig = root.getElementById("rig");
     const spinner = root.getElementById("spinner");
     const petZone = root.getElementById("petZone");
-    const patLayer = root.getElementById("patLayer");
-    const activePops = new Set();
+    const patMeter = root.getElementById("patMeter");
+    const patCount = root.getElementById("patCount");
+    const patFill = root.getElementById("patFill");
     const sadImg = root.getElementById("sadImg");
     const happyImg = root.getElementById("happyImg");
     const statusEl = root.getElementById("status");
@@ -491,12 +537,12 @@ img {
     const COARSE = window.matchMedia("(pointer: coarse)");
     const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-    const MAX_YAW = 16;
-    const MAX_PITCH = 12;
+    const MAX_YAW = 26;
+    const MAX_PITCH = 20;
     const SPIN_MS = 900;
-    const RESET_LEAVE_MS = 420;
-    const TOUCH_HAPPY_MS = 5200;
-    const KEYBOARD_HAPPY_MS = 8000;
+    const RESET_LEAVE_MS = 8000;
+    const TOUCH_HAPPY_MS = 20800;
+    const KEYBOARD_HAPPY_MS = 32000;
 
     const PAT_STROKE_RATIO = 0.055;
     const PAT_WINDOW_MS = 8000;
@@ -588,8 +634,8 @@ img {
         return;
       }
 
-      const fx = isTouch ? 0.8 : 1.05;
-      const fy = isTouch ? 0.62 : 0.72;
+      const fx = isTouch ? 0.8 : 0.72;
+      const fy = isTouch ? 0.62 : 0.55;
 
       view.tx = clamp((pointer.x - layout.cx) / Math.max(layout.w * fx, 200), -1, 1);
       view.ty = clamp((pointer.y - layout.cy) / Math.max(layout.h * fy, 190), -1, 1);
@@ -669,7 +715,7 @@ img {
       petZone.setAttribute("aria-disabled", String(happy));
       petZone.setAttribute("aria-label", happy ? "She is happy" : "Pat her head");
       petZone.dataset.progress = "0";
-      clearPatTexts();
+      clearPatMeter();
     }
 
     function setMood(next) {
@@ -800,57 +846,29 @@ img {
        Petting detection
        ---------------------------------------------------------------------- */
 
-    function clearPatTexts() {
-      for (const entry of activePops) {
-        if (entry.el.isConnected) entry.el.remove();
-      }
-      activePops.clear();
+    function clearPatMeter() {
+      patCount.textContent = "0";
+      patFill.style.width = "0%";
+      patMeter.classList.remove("is-visible", "is-bump");
     }
 
-    function spawnPatText(count) {
-      if (!patLayer) return;
-      let x = 50;
-      let y = 20;
-      for (let tries = 0; tries < 8; tries++) {
-        const cx = 50 + (Math.random() * 2 - 1) * 34;
-        const cy = Math.min(44, Math.max(3, 19 + (Math.random() * 2 - 1) * 21));
-        const ok = [...activePops].every((p) => {
-          const dx = p.x - cx;
-          const dy = (p.y - cy) * 1.35;
-          return dx * dx + dy * dy >= 14 * 14;
-        });
-        x = cx;
-        y = cy;
-        if (ok) break;
-      }
-
-      const el = document.createElement("span");
-      el.className = "pat-pop";
-      el.textContent = `*pat* x${count}`;
-      el.style.left = `${x.toFixed(1)}%`;
-      el.style.top = `${y.toFixed(1)}%`;
-      el.style.setProperty("--rot", `${(Math.random() * 10 - 5).toFixed(1)}deg`);
-      patLayer.appendChild(el);
-
-      const entry = { x, y, el };
-      activePops.add(entry);
-      const remove = () => {
-        activePops.delete(entry);
-        if (el.isConnected) el.remove();
-      };
-      if (REDUCED.matches) {
-        window.setTimeout(remove, 1300);
+    function renderPatMeter(count) {
+      patCount.textContent = String(count);
+      patFill.style.width = `${(count / PAT_STROKES_NEEDED) * 100}%`;
+      if (count > 0) {
+        patMeter.classList.add("is-visible");
+        patMeter.classList.remove("is-bump");
+        void patMeter.offsetWidth;
+        patMeter.classList.add("is-bump");
       } else {
-        el.addEventListener("animationend", remove, { once: true });
-        window.setTimeout(remove, 2200);
+        patMeter.classList.remove("is-visible", "is-bump");
       }
     }
 
     function setProgress(count) {
       pat.progress = count;
       petZone.dataset.progress = String(count);
-      if (count > 0) spawnPatText(count);
-      else clearPatTexts();
+      renderPatMeter(count);
       refreshGlow();
     }
 
@@ -1019,7 +1037,7 @@ img {
       pat.strokes = [];
       pat.progress = 0;
       petZone.dataset.progress = "0";
-      clearPatTexts();
+      clearPatMeter();
       pet.rockTarget = 0;
       pet.liftTarget = 0;
 
