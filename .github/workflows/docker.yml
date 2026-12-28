@@ -29,6 +29,8 @@ jobs:
             dockerfile: redos-pinger/Dockerfile
           - name: redos-controller
             dockerfile: redos-controller/Dockerfile
+          - name: redadm-exporter
+            dockerfile: redadm-exporter/Dockerfile
     steps:
       - uses: actions/checkout@v4
 

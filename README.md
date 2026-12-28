@@ -8,6 +8,7 @@ base/      FastAPI + PostgreSQL. API, migrations, tests. Also serves the web UI.
 scanner/   polls the shared PostgreSQL DB every minute, runs arp-scan (l2) / nmap ping sweep (routed) on due subnets, writes runs + sightings
 redos-gateway/  FastAPI receiver for redos-agent heartbeats and reports
 redos-agent/    Go agent for RedOS PCs (static linux/amd64 binary, systemd unit, env file config)
+redadm-exporter/  syncs RedADM computers (DNS names + resolved IPs) into redos_devices
 webui/     Plain HTML/JS/CSS, no build step
 docs/      openapi.json + example run and claim payloads (M0)
 ```
@@ -87,6 +88,15 @@ so it only logs candidates; prod compose runs it for real. Container configurati
 compose `environment:` block; `.env` holds only secrets (Postgres and per-service role passwords,
 `AGENT_TOKEN`, `REDOS_SSH_PASSWORD`). All schema objects live in `base/migrations`; services do not
 create tables at runtime.
+
+`redadm-exporter` logs in to RedADM, fetches all computers in strict mode, validates hostnames,
+resolves them to IPv4 through `DNS_SERVER` and replaces `redos_devices` in one transaction every
+`EXPORT_INTERVAL_SECONDS` (default 43200). A run with no hosts or fewer than `MIN_HOST_RATIO`
+(default 0.5) of the last good run is rejected and the previous rows are kept. The last good run
+and last error are stored in `redos_export_status`. It connects as the `slashipam_exporter` DB role
+using `EXPORTER_DB_PASSWORD`; `.env` also holds `REDADM_URL`, `REDADM_USERNAME`,
+`REDADM_PASSWORD` and `DNS_SERVER`. Run one export locally with
+`cd redadm-exporter && python3 sync.py --once`.
 
 Deploy/update the agent with Ansible (idempotent; copies the binary only when its sha256 differs,
 then restarts the service; unreachable hosts are skipped):

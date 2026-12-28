@@ -57,6 +57,22 @@ services:
       DATABASE_URL: postgresql://slashipam_scanner:${SCANNER_DB_PASSWORD:?set SCANNER_DB_PASSWORD in .env}@127.0.0.1:${POSTGRES_PORT:-15432}/${POSTGRES_DB:-slashipam}
       SCAN_TICK_SECONDS: ${SCAN_TICK_SECONDS:-60}
 
+  redadm-exporter:
+    build: { context: ., dockerfile: redadm-exporter/Dockerfile }
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    networks: [dbnet]
+    environment:
+      DATABASE_URL: postgresql://slashipam_exporter:${EXPORTER_DB_PASSWORD:?set EXPORTER_DB_PASSWORD in .env}@db:5432/${POSTGRES_DB:-slashipam}
+      REDADM_URL: ${REDADM_URL:?set REDADM_URL in .env}
+      REDADM_USERNAME: ${REDADM_USERNAME:?set REDADM_USERNAME in .env}
+      REDADM_PASSWORD: ${REDADM_PASSWORD:?set REDADM_PASSWORD in .env}
+      DNS_SERVER: ${DNS_SERVER:-}
+      EXPORT_INTERVAL_SECONDS: ${EXPORT_INTERVAL_SECONDS:-43200}
+      MIN_HOST_RATIO: ${MIN_HOST_RATIO:-0.5}
+
 networks:
   dbnet:
 

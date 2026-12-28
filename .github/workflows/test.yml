@@ -32,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install -r base/requirements.txt -r scanner/requirements.txt -r redos-gateway/requirements.txt -r redos-pinger/requirements.txt -r redos-controller/requirements.txt pytest httpx
+      - run: pip install -r base/requirements.txt -r scanner/requirements.txt -r redos-gateway/requirements.txt -r redos-pinger/requirements.txt -r redos-controller/requirements.txt -r redadm-exporter/requirements.txt pytest httpx
 
       - name: Base tests
         working-directory: base
@@ -53,6 +53,10 @@ jobs:
       - name: Controller tests
         working-directory: redos-controller
         run: pytest
+
+      - name: RedADM exporter tests
+        working-directory: redadm-exporter
+        run: python3 -m unittest discover -s tests -v
 
       - uses: actions/setup-go@v5
         with:
